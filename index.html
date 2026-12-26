@@ -195,8 +195,9 @@ video { position: fixed; width: 2px; height: 2px; opacity: 0; pointer-events: no
 <video id="video" playsinline muted></video>
 
 <script type="module">
-const VISION = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
-const BUNNY = 'https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs';
+const CDNS = ['https://cdn.jsdelivr.net/npm/', 'https://unpkg.com/'];
+const VISION = '@mediapipe/tasks-vision@1.5.0';
+const BUNNY = 'mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs';
 const MODELS = 'https://storage.googleapis.com/mediapipe-models/';
 
 const $ = id => document.getElementById(id);
@@ -213,21 +214,45 @@ function clip(b, W, H) {
   return { x, y, w: clamp(b.x + b.w, 0, W) - x, h: clamp(b.y + b.h, 0, H) - y };
 }
 
+async function fromCdn(load) {
+  for (let i = 0; ; i++) {
+    try { return await load(CDNS[i % CDNS.length], i >= CDNS.length ? `?try=${i}` : ''); }
+    catch (e) { if (i === 2 * CDNS.length - 1) throw e; await new Promise(r => setTimeout(r, 800 * i)); }
+  }
+}
+
 let mp = null, mpTs = 0;
 async function loadModels() {
   if (mp) return;
-  const v = await import(`${VISION}/vision_bundle.mjs`);
-  const files = await v.FilesetResolver.forVisionTasks(`${VISION}/wasm`);
-  const make = async delegate => {
-    const o = path => ({ baseOptions: { modelAssetPath: MODELS + path, delegate }, runningMode: 'VIDEO' });
-    const [pose, obj, face] = await Promise.all([
-      v.PoseLandmarker.createFromOptions(files, { ...o('pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'), numPoses: 4 }),
-      v.ObjectDetector.createFromOptions(files, { ...o('object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite'), scoreThreshold: 0.25, maxResults: 12 }),
-      v.FaceDetector.createFromOptions(files, o('face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite')),
-    ]);
-    return { pose, obj, face };
+  mp = await fromCdn(async (cdn, retry) => {
+    const v = await import(`${cdn}${VISION}/vision_bundle.mjs${retry}`), files = await v.FilesetResolver.forVisionTasks(`${cdn}${VISION}/wasm`);
+    return make(v, files, 'GPU').catch(() => make(v, files, 'CPU'));
+  });
+}
+async function make(v, files, delegate) {
+  const canvases = [], o = path => {
+    const canvas = document.createElement('canvas'); canvases.push(canvas);
+    return { baseOptions: { modelAssetPath: MODELS + path, delegate }, runningMode: 'VIDEO', canvas };
   };
-  mp = await make('GPU').catch(() => make('CPU'));
+  const [pose, obj, face] = await Promise.all([
+    v.PoseLandmarker.createFromOptions(files, { ...o('pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'), numPoses: 4 }),
+    v.ObjectDetector.createFromOptions(files, { ...o('object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite'), scoreThreshold: 0.25, maxResults: 12 }),
+    v.FaceDetector.createFromOptions(files, o('face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite')),
+  ]);
+  const gl = canvases.map(c => c.getContext('webgl2') ?? c.getContext('webgl')).filter(Boolean);
+  return { pose, obj, face, lost: () => gl.some(g => g.isContextLost()) };
+}
+
+let restarting = null;
+// A detector whose WebGL context is gone never returns, which freezes the whole page, so it must not be called again.
+function detectorsOk() {
+  if (mp?.lost()) {
+    mp = null; say('The graphics driver reset. Restarting the detectors.');
+    restarting = loadModels()
+      .then(() => say('The graphics driver reset, so the detectors were restarted. Tracking carried on.'), e => { console.error(e); say('The detectors did not restart after a graphics driver reset. Reload the page.', { bad: true }); })
+      .finally(() => restarting = null);
+  }
+  return !!mp;
 }
 
 const anCtx = document.createElement('canvas').getContext('2d', { willReadFrequently: false });
@@ -700,7 +725,7 @@ $('camPick').onchange = e => startCam(e.target.value);
 
 function liveFrame(now, meta) {
   const W = video.videoWidth, H = video.videoHeight, t = performance.now() / 1000, opt = options(), src = fromVideo(W);
-  if (!W) return;
+  if (!W || !detectorsOk()) return;
   if (live.E?.W !== W || live.E.H !== H) live.E = newEngine(W, H);
   if (!live.cam || live.cam.W !== W || live.cam.H !== H || live.cam.A !== SHAPES[opt.shape]) live.cam = newCam(W, H, opt.shape);
   const row = track(live.E, src, t, opt), shot = stepCam(live.cam, row, opt);
@@ -747,7 +772,7 @@ async function openFile(file) {
   clipFile = null; clearScreens(); drawStrip(); showStats(); controls(); hint();
   $('fileName').textContent = file.name;
   const again = () => openFile(file);
-  try { MB ??= await import(BUNNY); } catch { return say('The video library did not load. Check your internet connection, then try again.', { bad: true, retry: again }); }
+  try { MB ??= await fromCdn((cdn, retry) => import(cdn + BUNNY + retry)); } catch { return say('The video library did not load. Check your internet connection, then try again.', { bad: true, retry: again }); }
   let vt, W, H, start;
   try {
     const input = openInput(file); vt = await input.getPrimaryVideoTrack();
@@ -792,8 +817,9 @@ async function runTracking(from = 0, seed = null) {
   c.rows = old.filter(r => r.t < from - 1e-4); reframe();
   let last = -1, drawn = 0, n = 0, wanted = seed;
   try {
+    if (!detectorsOk()) await restarting;
     detCtx.filter = 'none'; detCtx.clearRect(0, 0, 9999, 9999); // two empty frames make the pose model forget the previous run, so the same video always gives the same result
-    for (let i = 0; i < 2; i++) mp.pose.detectForVideo(detCtx.canvas, mpTs += 1000);
+    for (let i = 0; i < 2 && mp; i++) mp.pose.detectForVideo(detCtx.canvas, mpTs += 1000);
     mpTs += 1000;
     const sink = new MB.VideoSampleSink(await openInput(c.file).getPrimaryVideoTrack());
     for await (const s of sink.samples(Math.max(0, from - .7) + c.shift)) { // the run-up lets motion mode learn the background
@@ -802,6 +828,7 @@ async function runTracking(from = 0, seed = null) {
       if (t - last < 1 / 31 && last >= 0) { s.close(); continue; }
       last = t;
       if (wanted && t >= from - 1e-4) { opt.seed = wanted; wanted = null; }
+      if (!detectorsOk()) { await restarting; if (!mp) { s.close(); break; } }
       const src = fromSample(s), row = track(E, src, t, opt); n++;
       if (opt.hit === false) { s.close(); break; }
       if (t >= from - 1e-4) {

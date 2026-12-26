@@ -5,7 +5,7 @@ One HTML file that follows a person, face or moving object in a webcam feed or a
 ## Open it
 
 1. Download `index.html` and open it in Chrome or Edge (Firefox works but is slower).
-2. Stay online the first time: the detection models (about 17 MB) come from a CDN.
+2. Stay online the first time: the detection models (about 17 MB) come from jsDelivr, with unpkg as a fallback, and failed downloads are retried.
 3. Click **Webcam** and **Start camera**, or **Upload Video** and drop in a file.
 
 If the camera is blocked, click the camera icon in the address bar and choose Allow. On Windows also check Settings > Privacy & security > Camera; on macOS, System Settings > Privacy & Security > Camera. Close Zoom, Teams or OBS if they hold the camera.
@@ -26,8 +26,9 @@ If the camera is blocked, click the camera icon in the address bar and choose Al
 - H.265 and ProRes depend on the browser and the computer.
 - Files the browser cannot play directly, such as TS, are converted in memory, so above about 2 GB they may fail.
 - One minute of 1080p tracks in about 45 s on a mid-range GPU and exports in about 20 s.
+- If the graphics driver resets, the detectors restart and tracking carries on.
 - The pan, tilt and zoom numbers are shown and exported, but not sent to a real camera.
 
 ## Check it
 
-Open `index.html#selftest`. It runs the tracking and framing logic on made-up data and reports "Self-check passed."
+Open `index.html#selftest`. It runs the tracking and framing logic on made-up data and reports "Self-check passed." CI runs the same check in headless Chrome on every pull request.

@@ -195,8 +195,9 @@ video { position: fixed; width: 2px; height: 2px; opacity: 0; pointer-events: no
 <video id="video" playsinline muted></video>
 
 <script type="module">
-const VISION = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
-const BUNNY = 'https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs';
+const CDNS = ['https://cdn.jsdelivr.net/npm/', 'https://unpkg.com/'];
+const VISION = '@mediapipe/tasks-vision@1.5.0';
+const BUNNY = 'mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs';
 const MODELS = 'https://storage.googleapis.com/mediapipe-models/';
 
 const $ = id => document.getElementById(id);
@@ -213,21 +214,29 @@ function clip(b, W, H) {
   return { x, y, w: clamp(b.x + b.w, 0, W) - x, h: clamp(b.y + b.h, 0, H) - y };
 }
 
+async function fromCdn(load) {
+  for (let i = 0; ; i++) {
+    try { return await load(CDNS[i % CDNS.length], i >= CDNS.length ? `?try=${i}` : ''); }
+    catch (e) { if (i === 2 * CDNS.length - 1) throw e; await new Promise(r => setTimeout(r, 800 * i)); }
+  }
+}
+
 let mp = null, mpTs = 0;
 async function loadModels() {
   if (mp) return;
-  const v = await import(`${VISION}/vision_bundle.mjs`);
-  const files = await v.FilesetResolver.forVisionTasks(`${VISION}/wasm`);
-  const make = async delegate => {
-    const o = path => ({ baseOptions: { modelAssetPath: MODELS + path, delegate }, runningMode: 'VIDEO' });
-    const [pose, obj, face] = await Promise.all([
-      v.PoseLandmarker.createFromOptions(files, { ...o('pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'), numPoses: 4 }),
-      v.ObjectDetector.createFromOptions(files, { ...o('object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite'), scoreThreshold: 0.25, maxResults: 12 }),
-      v.FaceDetector.createFromOptions(files, o('face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite')),
-    ]);
-    return { pose, obj, face };
-  };
-  mp = await make('GPU').catch(() => make('CPU'));
+  mp = await fromCdn(async (cdn, retry) => {
+    const v = await import(`${cdn}${VISION}/vision_bundle.mjs${retry}`), files = await v.FilesetResolver.forVisionTasks(`${cdn}${VISION}/wasm`);
+    return make(v, files, 'GPU').catch(() => make(v, files, 'CPU'));
+  });
+}
+async function make(v, files, delegate) {
+  const o = path => ({ baseOptions: { modelAssetPath: MODELS + path, delegate }, runningMode: 'VIDEO' });
+  const [pose, obj, face] = await Promise.all([
+    v.PoseLandmarker.createFromOptions(files, { ...o('pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'), numPoses: 4 }),
+    v.ObjectDetector.createFromOptions(files, { ...o('object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite'), scoreThreshold: 0.25, maxResults: 12 }),
+    v.FaceDetector.createFromOptions(files, o('face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite')),
+  ]);
+  return { pose, obj, face };
 }
 
 const anCtx = document.createElement('canvas').getContext('2d', { willReadFrequently: false });
@@ -747,7 +756,7 @@ async function openFile(file) {
   clipFile = null; clearScreens(); drawStrip(); showStats(); controls(); hint();
   $('fileName').textContent = file.name;
   const again = () => openFile(file);
-  try { MB ??= await import(BUNNY); } catch { return say('The video library did not load. Check your internet connection, then try again.', { bad: true, retry: again }); }
+  try { MB ??= await fromCdn((cdn, retry) => import(cdn + BUNNY + retry)); } catch { return say('The video library did not load. Check your internet connection, then try again.', { bad: true, retry: again }); }
   let vt, W, H, start;
   try {
     const input = openInput(file); vt = await input.getPrimaryVideoTrack();

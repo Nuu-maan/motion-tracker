@@ -1,0 +1,1065 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motion Tracker</title>
+<style>
+/* Design: dark only, because a neutral dark surround is how video is judged. Green and red are reserved
+   for tracking status, so the accent is a pale blue. System font with tabular figures. Compact density. */
+:root {
+  color-scheme: dark;
+  --bg: oklch(0.17 0.008 240); --panel: oklch(0.215 0.01 240); --raised: oklch(0.28 0.012 240);
+  --line: oklch(0.36 0.014 240); --control: oklch(0.56 0.02 240);
+  --text: oklch(0.95 0.005 240); --muted: oklch(0.75 0.014 240);
+  --accent: oklch(0.82 0.09 230); --on-accent: oklch(0.2 0.03 240);
+  --ok: #2fd573; --lost: #ff5a52;
+  --r: 8px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main, header { max-width: 1680px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding-bottom: 0; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 15px; margin: 0 0 12px; }
+p { margin: 0; }
+.muted { color: var(--muted); }
+.num { font-variant-numeric: tabular-nums; }
+button, select, .file { font: inherit; color: inherit; min-height: 44px; padding: 8px 16px; border: 1px solid var(--control); border-radius: var(--r); background: var(--raised); cursor: pointer; }
+button:hover:not(:disabled), .file:hover { background: var(--line); }
+button:disabled, select:disabled { opacity: .5; cursor: not-allowed; }
+button.primary, .file.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.primary:hover:not(:disabled), .file.primary:hover { background: oklch(0.88 0.07 230); }
+button.recording { background: var(--lost); border-color: var(--lost); color: #1c0504; font-weight: 600; }
+select { max-width: 100%; font-size: 16px; }
+:focus-visible, .seg input:focus-visible + span, .file:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.modes { display: flex; gap: 8px; flex: 1 1 320px; }
+.modes button { flex: 1; min-height: 60px; font-size: 18px; font-weight: 600; }
+.modes button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+#status { display: flex; align-items: center; gap: 12px; min-width: 210px; font-size: 18px; font-weight: 600; }
+#light { width: 36px; height: 36px; border-radius: 50%; background: var(--line); border: 3px solid var(--control); flex: none; }
+#status[data-s=ok] #light { background: var(--ok); border-color: var(--ok); }
+#status[data-s=lost] #light { background: var(--lost); border-color: var(--lost); }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.bar .grow { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.stage { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+figure { margin: 0; min-width: 0; }
+figcaption { margin-bottom: 8px; font-weight: 600; }
+.screen { position: relative; aspect-ratio: 16/9; background: oklch(0.12 0.006 240); border-radius: var(--r); overflow: hidden; }
+.screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#raw { cursor: crosshair; }
+.hint { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; background: oklch(0.12 0.006 240); }
+.drag .screen { outline: 3px dashed var(--accent); outline-offset: -3px; }
+#msg { padding: 12px 16px; border-radius: var(--r); background: var(--raised); border: 1px solid var(--control); margin-bottom: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+#msg[data-bad=true] { border-color: var(--lost); }
+#msg span { flex: 1 1 240px; }
+#player { margin-top: 12px; }
+#scrub { width: 100%; height: 28px; margin: 0; accent-color: var(--accent); display: block; }
+#strip { width: 100%; height: 20px; display: block; border-radius: 4px; cursor: pointer; }
+.legend { display: flex; gap: 16px; font-size: 13px; color: var(--muted); margin: 4px 0 12px; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+progress { width: 100%; height: 12px; accent-color: var(--accent); }
+.panels { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 16px; margin-top: 16px; align-items: start; }
+.panel { background: var(--panel); border-radius: var(--r); padding: 16px; min-width: 0; }
+.panel > * + h2 { margin-top: 20px; }
+fieldset { border: 0; margin: 0 0 16px; padding: 0; min-width: 0; }
+legend, .lab { padding: 0; margin-bottom: 6px; font-weight: 600; display: block; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.seg label { position: relative; }
+.seg input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.seg span { display: flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--control); border-radius: var(--r); }
+.seg input:checked + span { background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; }
+.seg input:disabled + span { opacity: .5; }
+.slider { margin-bottom: 16px; }
+.slider input { width: 100%; height: 28px; accent-color: var(--accent); margin: 0; }
+.ends { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; }
+dt { color: var(--muted); } dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.ptz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
+.ptz div { display: flex; flex-direction: column; }
+.ptz b { font-size: 32px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+#log { list-style: none; margin: 0 0 12px; padding: 0; height: 190px; overflow: auto; font-size: 13px; font-variant-numeric: tabular-nums; border-top: 1px solid var(--line); }
+#log li { padding: 4px 0; border-bottom: 1px solid var(--line); white-space: pre; }
+.stack { display: grid; gap: 8px; }
+video { position: fixed; width: 2px; height: 2px; opacity: 0; pointer-events: none; left: 0; top: 0; }
+@media (max-width: 1100px) { .panels { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 760px) { .stage, .panels { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body data-mode="webcam">
+<header>
+  <h1>Motion Tracker</h1>
+  <div class="modes" role="group" aria-label="Mode">
+    <button id="mWebcam" aria-pressed="true">Webcam</button>
+    <button id="mUpload" aria-pressed="false">Upload Video</button>
+  </div>
+  <div id="status" role="status"><span id="light"></span><span id="statusText">Not started</span></div>
+</header>
+
+<main>
+  <div id="msg" role="alert" hidden><span id="msgText"></span><button id="msgRetry" hidden>Try again</button><button id="msgClose">Dismiss</button></div>
+
+  <div class="bar" data-for="webcam">
+    <button id="camStart" class="primary">Start camera</button>
+    <select id="camPick" aria-label="Camera" hidden></select>
+    <button id="rec" disabled>Record framed video</button>
+    <span id="liveInfo" class="muted num grow"></span>
+  </div>
+  <div class="bar" data-for="upload" hidden>
+    <label class="file primary" id="pickLabel">Choose video<input id="file" type="file" accept="video/*,.mkv,.ts,.mts,.m2ts,.mov,.webm,.m4v" style="position:absolute;opacity:0;width:1px;height:1px"></label>
+    <span id="fileName" class="grow muted">MP4, MOV, MKV, WebM or TS. The file stays on this computer.</span>
+    <button id="retrack" hidden>Track again with new settings</button>
+  </div>
+
+  <div class="stage">
+    <figure>
+      <figcaption>Original <span class="muted" style="font-weight:400">(click a person or object to lock on, or press its number)</span></figcaption>
+      <div class="screen"><canvas id="raw" width="1280" height="720" aria-label="Original video with tracking box"></canvas><div class="hint" id="hint"></div></div>
+    </figure>
+    <figure>
+      <figcaption>Auto-framed</figcaption>
+      <div class="screen"><canvas id="framed" width="1280" height="720" aria-label="Auto-framed video"></canvas></div>
+    </figure>
+  </div>
+
+  <div id="busy" hidden style="margin-top:12px"><div class="bar" style="margin-bottom:4px"><span id="busyText" class="grow num" role="status"></span><button id="busyCancel">Stop</button></div><progress id="busyBar" max="1" value="0" aria-label="Progress"></progress></div>
+
+  <div id="player" data-for="upload" hidden>
+    <input id="scrub" type="range" min="0" max="1" step="0.033" value="0" aria-label="Video position" disabled>
+    <canvas id="strip" width="1600" height="20" aria-hidden="true"></canvas>
+    <div class="legend"><span><i style="background:var(--ok)"></i>Tracked</span><span><i style="background:var(--lost)"></i>Lost (shorter bar)</span><span><i style="background:var(--line)"></i>Not processed</span></div>
+    <div class="bar">
+      <button id="play" disabled style="min-width:88px">Play</button>
+      <div class="seg" role="radiogroup" aria-label="Playback speed">
+        <label><input type="radio" name="rate" value="0.25"><span>0.25x</span></label>
+        <label><input type="radio" name="rate" value="0.5"><span>0.5x</span></label>
+        <label><input type="radio" name="rate" value="1" checked><span>1x</span></label>
+      </div>
+      <span id="clock" class="num muted">0:00.0 / 0:00.0</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <section class="panel" aria-label="Settings">
+      <fieldset><legend>What to follow</legend><div class="seg">
+        <label><input type="radio" name="target" value="auto" checked><span>Auto</span></label>
+        <label><input type="radio" name="target" value="body"><span>Full body</span></label>
+        <label><input type="radio" name="target" value="upper"><span>Upper body</span></label>
+        <label><input type="radio" name="target" value="face"><span>Face</span></label>
+        <label><input type="radio" name="target" value="object"><span>Any moving object</span></label>
+      </div></fieldset>
+      <button id="unlock" disabled style="margin-bottom:16px">Unlock</button>
+      <fieldset><legend>Shot size</legend><div class="seg">
+        <label><input type="radio" name="size" value="close"><span>Close</span></label>
+        <label><input type="radio" name="size" value="medium" checked><span>Medium</span></label>
+        <label><input type="radio" name="size" value="wide"><span>Wide</span></label>
+      </div></fieldset>
+      <fieldset><legend>Subject position</legend><div class="seg">
+        <label><input type="radio" name="third" value="left" checked><span>Left third</span></label>
+        <label><input type="radio" name="third" value="center"><span>Center</span></label>
+        <label><input type="radio" name="third" value="right"><span>Right third</span></label>
+      </div></fieldset>
+      <fieldset><legend>Output shape</legend><div class="seg">
+        <label><input type="radio" name="shape" value="16:9" checked><span>16:9</span></label>
+        <label><input type="radio" name="shape" value="9:16"><span>9:16</span></label>
+        <label><input type="radio" name="shape" value="1:1"><span>1:1</span></label>
+      </div></fieldset>
+      <div class="slider"><label class="lab" for="speed">Camera speed</label><input id="speed" type="range" min="0" max="100" value="50"><div class="ends"><span>Slow</span><span>Fast</span></div></div>
+      <div class="slider" style="margin-bottom:0"><label class="lab" for="sens">Motion sensitivity</label><input id="sens" type="range" min="0" max="100" value="50"><div class="ends"><span>Ignore small moves</span><span>React to small moves</span></div></div>
+    </section>
+
+    <section class="panel">
+      <h2>Camera commands</h2>
+      <div class="ptz"><div><span class="muted">Pan</span><b id="pan">0</b></div><div><span class="muted">Tilt</span><b id="tilt">0</b></div><div><span class="muted">Zoom</span><b id="zoom">-100</b></div></div>
+      <h2>Last 20 commands</h2>
+      <ol id="log" tabindex="0" aria-label="Last 20 commands"></ol>
+      <button id="copyLog" disabled>Copy commands as text</button>
+    </section>
+
+    <section class="panel">
+      <h2>Tracking box</h2>
+      <dl><dt>Following</dt><dd id="bKind">Nothing</dd><dt>Center x, y</dt><dd id="bPos">none</dd><dt>Width x height</dt><dd id="bSize">none</dd></dl>
+      <div data-for="upload" hidden>
+        <h2 style="margin-top:20px">Results</h2>
+        <dl><dt>Time lost</dt><dd id="sLost">none yet</dd><dt>Times lost</dt><dd id="sTimes">none yet</dd><dt>Biggest box jump</dt><dd id="sJump">none yet</dd><dt>Average delay per frame</dt><dd id="sDelay">none yet</dd></dl>
+        <h2 style="margin-top:20px">Export</h2>
+        <div class="stack">
+          <button id="xFramed" class="primary" disabled>Export framed video</button>
+          <button id="xBoxed" disabled>Export original with box</button>
+          <button id="xCsv" disabled>Export data as CSV</button>
+          <button id="xJson" disabled>Export data as JSON</button>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+<video id="video" playsinline muted></video>
+
+<script type="module">
+const VISION = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
+const BUNNY = 'https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs';
+const MODELS = 'https://storage.googleapis.com/mediapipe-models/';
+
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const mix = (a, b, k) => a + (b - a) * k;
+const area = b => b.w * b.h;
+function overlap(a, b) {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  const i = w > 0 && h > 0 ? w * h : 0;
+  return { iou: i / (area(a) + area(b) - i || 1), inside: i / (Math.min(area(a), area(b)) || 1) };
+}
+function clip(b, W, H) {
+  const x = clamp(b.x, 0, W), y = clamp(b.y, 0, H);
+  return { x, y, w: clamp(b.x + b.w, 0, W) - x, h: clamp(b.y + b.h, 0, H) - y };
+}
+
+/* ---------- Detection: one frame in, list of candidates out ---------- */
+let mp = null, mpTs = 0;
+async function loadModels() {
+  if (mp) return;
+  const v = await import(`${VISION}/vision_bundle.mjs`);
+  const files = await v.FilesetResolver.forVisionTasks(`${VISION}/wasm`);
+  const make = async delegate => {
+    const o = path => ({ baseOptions: { modelAssetPath: MODELS + path, delegate }, runningMode: 'VIDEO' });
+    const [pose, obj, face] = await Promise.all([
+      v.PoseLandmarker.createFromOptions(files, { ...o('pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'), numPoses: 4 }),
+      v.ObjectDetector.createFromOptions(files, { ...o('object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite'), scoreThreshold: 0.25, maxResults: 12 }),
+      v.FaceDetector.createFromOptions(files, o('face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite')),
+    ]);
+    return { pose, obj, face };
+  };
+  mp = await make('GPU').catch(() => make('CPU'));
+}
+
+const anCtx = document.createElement('canvas').getContext('2d', { willReadFrequently: false });
+const detCtx = document.createElement('canvas').getContext('2d'), nearCtx = document.createElement('canvas').getContext('2d');
+const SCENERY = new Set(['tv', 'couch', 'bed', 'dining table', 'chair', 'toilet', 'refrigerator', 'oven', 'sink', 'potted plant']);
+
+function newEngine(W, H) {
+  const aw = 192, ah = Math.max(16, Math.round(192 * H / W));
+  return { W, H, aw, ah, px: null, gray: null, bg: null, past: [], gain: 1, t: null, frame: 0, tr: newTracker() };
+}
+
+// Small grayscale copy of the frame, used for brightness, clothing color and motion.
+function analyse(E, src, t) {
+  const c = anCtx.canvas;
+  if (c.width !== E.aw || c.height !== E.ah) { c.width = E.aw; c.height = E.ah; }
+  src(anCtx, 0, 0, E.W, E.H, 0, 0, E.aw, E.ah);
+  E.px = anCtx.getImageData(0, 0, E.aw, E.ah).data;
+  const n = E.aw * E.ah, g = new Float32Array(n), bins = new Uint32Array(256);
+  for (let i = 0; i < n; i++) { const v = E.px[i * 4] * .3 + E.px[i * 4 + 1] * .59 + E.px[i * 4 + 2] * .11; g[i] = v; bins[v | 0]++; }
+  let p40 = 0; for (let s = 0; p40 < 255 && (s += bins[p40]) < n * .4; p40++);
+  // Lift dark and backlit pictures for the detector only. A window may clip to white; the subject gets readable.
+  E.gain = mix(E.gain, clamp(90 / Math.max(p40, 1), 1, 3), E.t === null ? 1 : .1);
+  E.gray = g;
+}
+
+// Blobs that differ from the slowly learned background AND changed in the last ~0.1 s.
+// The second test rejects "ghosts" left where something used to stand.
+function motionBlobs(E, t, sens) {
+  const { aw, ah, gray: g } = E, n = aw * ah;
+  if (!E.bg) E.bg = g.slice();
+  while (E.past.length > 1 && t - E.past[1].t >= .08) E.past.shift();
+  const prev = E.past[0]?.g ?? g;
+  E.past.push({ t, g });
+  const avg = a => { let s = 0; for (let i = 0; i < n; i++) s += a[i]; return s / n; };
+  const mg = avg(g), shift = mg - avg(E.bg), shiftP = mg - avg(prev), thr = mix(40, 10, sens);
+  const mask = new Uint8Array(n), recent = new Uint8Array(n);
+  let on = 0;
+  for (let i = 0; i < n; i++) {
+    if (Math.abs(g[i] - E.bg[i] - shift) > thr) { mask[i] = 1; on++; }
+    if (Math.abs(g[i] - prev[i] - shiftP) > thr * .7) recent[i] = 1;
+    E.bg[i] += (g[i] - E.bg[i]) * .05;
+  }
+  if (on > n * .6) { E.bg = g.slice(); return []; } // the camera moved or the lights changed
+  const R = 2, fat = new Uint8Array(n);
+  for (let y = 0; y < ah; y++) for (let x = 0; x < aw; x++) if (mask[y * aw + x])
+    for (let yy = Math.max(0, y - R); yy <= Math.min(ah - 1, y + R); yy++) fat.fill(1, yy * aw + Math.max(0, x - R), yy * aw + Math.min(aw - 1, x + R) + 1);
+  const out = [], k = E.W / aw, minN = mix(.01, .0008, sens) * n;
+  for (let s = 0; s < n; s++) {
+    if (!fat[s]) continue;
+    let x0 = aw, y0 = ah, x1 = 0, y1 = 0, hit = 0, fresh = 0;
+    const stack = [s]; fat[s] = 0;
+    while (stack.length) {
+      const i = stack.pop(), x = i % aw, y = (i / aw) | 0;
+      if (mask[i]) { hit++; fresh += recent[i]; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      if (x > 0 && fat[i - 1]) { fat[i - 1] = 0; stack.push(i - 1); }
+      if (x < aw - 1 && fat[i + 1]) { fat[i + 1] = 0; stack.push(i + 1); }
+      if (y > 0 && fat[i - aw]) { fat[i - aw] = 0; stack.push(i - aw); }
+      if (y < ah - 1 && fat[i + aw]) { fat[i + aw] = 0; stack.push(i + aw); }
+    }
+    if (hit >= minN && fresh >= hit * .08) out.push(clip({ x: x0 * k, y: y0 * k, w: (x1 - x0 + 1) * k, h: (y1 - y0 + 1) * k }, E.W, E.H));
+  }
+  return out;
+}
+
+function histogram(E, r) {
+  const k = E.aw / E.W, b = clip(r, E.W, E.H);
+  const x0 = Math.floor(b.x * k), x1 = Math.ceil((b.x + b.w) * k), y0 = Math.floor(b.y * k), y1 = Math.ceil((b.y + b.h) * k);
+  if ((x1 - x0) * (y1 - y0) < 12) return null;
+  const h = new Float32Array(20); let n = 0;
+  for (let y = y0; y < Math.min(y1, E.ah); y++) for (let x = x0; x < Math.min(x1, E.aw); x++) {
+    const i = (y * E.aw + x) * 4, R = E.px[i], G = E.px[i + 1], B = E.px[i + 2], M = Math.max(R, G, B), d = M - Math.min(R, G, B);
+    if (d < 25 || d < M * .18) h[16 + Math.min(3, M >> 6)]++;
+    else { const hue = (M === R ? ((G - B) / d + 6) % 6 : M === G ? (B - R) / d + 2 : (R - G) / d + 4) / 6; h[(Math.round(hue * 8) % 8) * 2 + (M > 128 ? 1 : 0)]++; }
+    n++;
+  }
+  return h.map(v => v / (n || 1));
+}
+const similar = (a, b) => { if (!a || !b) return .6; let s = 0; for (let i = 0; i < a.length; i++) s += Math.sqrt(a[i] * b[i]); return s; };
+
+const headBox = h => ({ x: h.x - h.h * .42, y: h.y - h.h * .55, w: h.h * .84, h: h.h * 1.08 });
+const clothes = h => ({ x: h.x - h.h * .7, y: h.y + h.h * .8, w: h.h * 1.4, h: h.h * 1.8 });
+
+function fromPose(lm, W, H) {
+  const P = lm.map(p => ({ x: p.x * W, y: p.y * H, ok: (p.visibility ?? 1) > .5 && p.x > -.01 && p.x < 1.01 && p.y > -.01 && p.y < 1.01 }));
+  const mid = (a, b) => ({ x: (P[a].x + P[b].x) / 2, y: (P[a].y + P[b].y) / 2 }), far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const eyes = mid(2, 5), any = (...i) => i.some(j => P[j].ok);
+  const hh = Math.max(far(eyes, mid(9, 10)) * 3.2, far(P[7], P[8]) * 1.4, far(P[11], P[12]) * .55);
+  const face = P.slice(0, 11).filter(p => p.ok).length >= 4, shoulders = any(11, 12);
+  const kind = shoulders && any(27, 28) ? 'body' : shoulders ? 'upper' : face ? 'face' : null;
+  if (!kind || hh < 4) return null;
+  const head = { x: eyes.x, y: eyes.y, h: hh };
+  const box = to => {
+    const pts = P.slice(11, to).filter(p => p.ok), pad = hh * .2, hb = headBox(head);
+    const xs = [hb.x, hb.x + hb.w, ...pts.flatMap(p => [p.x - pad, p.x + pad])], ys = [hb.y, hb.y + hb.h, ...pts.flatMap(p => [p.y - pad, p.y + pad])];
+    const x = Math.min(...xs), y = Math.min(...ys);
+    return clip({ x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }, W, H);
+  };
+  return { kind, head, box: kind === 'face' ? clip(headBox(head), W, H) : box(33), upper: box(25) };
+}
+
+function detect(E, src, t, mode, sens) {
+  const { W, H } = E, dw = Math.min(960, W), dh = Math.round(dw * H / W), c = detCtx.canvas;
+  if (c.width !== dw || c.height !== dh) { c.width = dw; c.height = dh; }
+  detCtx.filter = E.gain > 1.1 ? `brightness(${E.gain.toFixed(2)})` : 'none';
+  src(detCtx, 0, 0, W, H, 0, 0, dw, dh);
+  mpTs += Math.max(1, Math.round(clamp(t - (E.t ?? t), 0, .5) * 1000)); // MediaPipe needs rising timestamps across files and re-runs
+  const k = W / dw, scale = (b, k2 = k, x = 0, y = 0) => clip({ x: x + b.originX * k2, y: y + b.originY * k2, w: b.width * k2, h: b.height * k2 }, W, H);
+  const blobs = motionBlobs(E, t, sens);
+  const findThings = (cv = c, ...map) => mp.obj.detectForVideo(cv, mpTs++).detections
+    .filter(d => d.categories[0].score > (d.categories[0].categoryName === 'person' ? .25 : .4)).map(d => ({ label: d.categories[0].categoryName, box: scale(d.boundingBox, ...map) }));
+  let out = [];
+
+  if (mode === 'object') {
+    const things = findThings(), tvs = things.filter(o => o.label === 'tv');
+    out = things.filter(o => !SCENERY.has(o.label)).map(o => ({ kind: 'object', label: o.label[0].toUpperCase() + o.label.slice(1), box: o.box, moving: blobs.some(b => overlap(b, o.box).inside > .5) }));
+    for (const b of blobs) {
+      if (tvs.some(o => overlap(b, o.box).inside > .7 && area(b) <= area(o.box) * 1.2)) continue; // a picture moving on a screen
+      if (!out.some(o => overlap(b, o.box).inside > .4)) out.push({ kind: 'motion', label: 'Moving object', box: b, moving: true });
+    }
+    for (const o of out) o.hist = histogram(E, { x: o.box.x + o.box.w * .2, y: o.box.y + o.box.h * .2, w: o.box.w * .6, h: o.box.h * .6 });
+    return { cands: out, blobs: [] };
+  }
+
+  for (const lm of mp.pose.detectForVideo(c, mpTs).landmarks) {
+    const p = fromPose(lm, W, H);
+    if (p && !out.some(o => overlap(o.box, p.box).iou > .6 || Math.hypot(o.head.x - p.head.x, o.head.y - p.head.y) < o.head.h * .5)) out.push(p); // the model sometimes reports one person twice
+  }
+  const s = E.tr.subject;
+  // The object detector is the slowest model, so it skips frames while one person is in view and the pose model has them.
+  // With several people the pose model often reports only one of them, and not always the same one.
+  const enough = out.length && (!s?.head || out.some(p => Math.hypot(p.head.x - s.head.x, p.head.y - s.head.y) < s.head.h)) && E.tr.tracks.filter(x => x.head && x.hits > 2).length < 2, near = () => s?.head && out.some(p => Math.hypot(p.head.x - s.head.x, p.head.y - s.head.y) < s.head.h * 1.5);
+  const addPeople = list => { for (const o of list) { // people the pose model missed, usually far away or seen from behind
+    if (o.label !== 'person' || out.some(p => { const v = overlap(p.box, o.box); return v.iou > .35 || v.inside > .7; })) continue;
+    const tall = o.box.h / o.box.w > 1.9, hh = tall ? o.box.h / 7.2 : Math.min(o.box.h / 3, o.box.w * .45);
+    out.push({ kind: tall ? 'body' : 'upper', rough: true, head: { x: o.box.x + o.box.w / 2, y: o.box.y + hh * .5, h: hh }, box: o.box, upper: { ...o.box, h: tall ? o.box.h * .55 : o.box.h } });
+  } };
+  const cut = s?.head && t - s.t < 1 && s.head.y < s.head.h * .8;
+  const things = !enough || E.frame++ % 10 === 0 ? findThings() : [];
+  // The head is leaving through the top of the picture. The pose model then imagines a face on the shirt, so follow the torso instead.
+  const torso = cut && !out.some(p => Math.hypot(p.head.x - s.head.x, p.head.y - s.head.y) < s.head.h * .7) && things.find(o => o.label === 'person' && o.box.y < H * .03 && o.box.x < s.head.x && o.box.x + o.box.w > s.head.x && o.box.h > s.head.h * 2);
+  if (torso) {
+    out = out.filter(p => overlap(p.box, torso.box).inside < .5);
+    out.push({ kind: 'upper', rough: true, head: { ...s.head, x: mix(s.head.x, torso.box.x + torso.box.w / 2, .2) }, box: torso.box, upper: torso.box });
+  }
+  addPeople(things);
+  if (s?.head && t - s.t < 3 && !near()) { // target missing: look again, zoomed in on where it was
+    const size = Math.min(W, H, Math.max(s.box.w, s.box.h, s.head.h * 3) * 1.6), n = nearCtx.canvas, mid = (a, l, max) => clamp(a + l / 2 - size / 2, 0, max - size);
+    const x = mid(s.box.x, s.box.w, W), y = mid(s.box.y, s.box.h, H);
+    if (n.width !== 448) n.width = n.height = 448;
+    nearCtx.filter = detCtx.filter; src(nearCtx, x, y, size, size, 0, 0, 448, 448);
+    addPeople(findThings(n, size / 448, x, y));
+  }
+  if (mode === 'face' || (mode === 'auto' && (!out.length || (s?.head && !near())))) {
+    for (const d of mp.face.detectForVideo(c, mpTs).detections) {
+      const b = scale(d.boundingBox), e = d.keypoints;
+      const head = { x: (e[0].x + e[1].x) / 2 * W, y: (e[0].y + e[1].y) / 2 * H, h: b.h * 1.35 };
+      if (!out.some(o => Math.hypot(o.head.x - head.x, o.head.y - head.y) < o.head.h)) out.push({ kind: 'face', head, box: clip(headBox(head), W, H) });
+    }
+  }
+  if (mode === 'face') out = out.filter(o => !o.rough).map(o => ({ ...o, kind: 'face', box: clip(headBox(o.head), W, H) }));
+  if (mode === 'upper') out = out.map(o => o.kind === 'body' ? { ...o, kind: 'upper', box: o.upper } : o);
+  const NAMES = { body: 'Full body', upper: 'Upper body', face: 'Face' };
+  for (const o of out) {
+    o.hist = histogram(E, clothes(o.head));
+    o.label = mode === 'body' && o.kind !== 'body' ? 'Full body (partly in view)' : NAMES[o.kind];
+  }
+  if (mode === 'auto' && !out.length && !s?.head) for (const b of blobs) out.push({ kind: 'motion', label: 'Motion', box: b, moving: true, hist: histogram(E, b) });
+  return { cands: out, blobs: mode === 'auto' ? blobs : [] };
+}
+
+/* ---------- Target choice: keeps identities apart when people cross ---------- */
+function newTracker() { return { tracks: [], subject: null, locked: false, id: 0 }; }
+const anchor = c => c.head ? { x: c.head.x, y: c.head.y, u: c.head.h * 2 } : { x: c.box.x + c.box.w / 2, y: c.box.y + c.box.h / 2, u: Math.hypot(c.box.w, c.box.h) / 2 };
+
+function feed(tr, c, t, crowded) {
+  const a = tr.box ? anchor(tr) : null, b = anchor(c), dt = t - tr.t;
+  if (a && dt > 0 && dt < .5) { tr.vx = mix(tr.vx, (b.x - a.x) / dt, .4); tr.vy = mix(tr.vy, (b.y - a.y) / dt, .4); } else tr.vx = tr.vy = 0;
+  tr.head = c.head ? { ...c.head, h: tr.head && dt < 1 ? mix(tr.head.h, c.head.h, .2) : c.head.h } : null;
+  if (c.hist) tr.hist = !tr.hist ? c.hist : crowded ? tr.hist : tr.hist.map((v, i) => mix(v, c.hist[i], .05));
+  tr.box = c.box; tr.kind = c.kind; tr.rough = c.rough; tr.moving = c.moving;
+  if (c.label !== 'Moving object' || !tr.label) tr.label = c.label;
+  tr.travel = Math.max(tr.travel, Math.hypot(b.x - tr.x0, b.y - tr.y0));
+  tr.hits++; tr.t = t; if (c.head) tr.humanT = t;
+}
+
+function updateTracks(T, cands, t, W, blobs = [], stillThere = () => false) {
+  const pairs = []; T.first ??= t;
+  for (const tr of T.tracks) for (const c of cands) {
+    if (!tr.head !== !c.head) continue;
+    const gap = t - tr.t, a = anchor(tr), b = anchor(c), lead = Math.min(gap, .3);
+    const d = Math.hypot(a.x + tr.vx * lead - b.x, a.y + tr.vy * lead - b.y) / Math.max(a.u, b.u), sim = similar(tr.hist, c.hist);
+    if (d > .4 + 5 * Math.min(gap, .6) || (sim < .3 && d > .3)) continue;
+    pairs.push({ tr, c, cost: d * .5 + (1 - sim) * .7 + Math.abs(Math.log(a.u / b.u)) * .3 });
+  }
+  pairs.sort((p, q) => p.cost - q.cost);
+  const owner = new Map(), used = new Set();
+  for (const p of pairs) if (!used.has(p.tr) && !owner.has(p.c)) { used.add(p.tr); owner.set(p.c, p.tr); }
+  const S = T.subject;
+
+  // The subject vanished: accept it back only with matching clothes, and never as someone who was seen next to it.
+  if (S && !used.has(S)) {
+    const gap = t - S.t;
+    const back = cands.filter(c => !c.head === !S.head && !(owner.get(c)?.apart >= 5))
+      .map(c => ({ c, sim: similar(S.hist, c.hist), d: Math.hypot(anchor(c).x - anchor(S).x, anchor(c).y - anchor(S).y) / anchor(S).u }))
+      .filter(o => o.d < .5 + 6 * gap && (o.c.hist && S.hist ? o.sim > .8 : cands.length === 1)).sort((a, b) => b.sim - a.sim)[0];
+    if (back) {
+      const old = owner.get(back.c);
+      if (old) T.tracks = T.tracks.filter(x => x !== old);
+      owner.set(back.c, S); used.add(S);
+    }
+  }
+  for (const c of cands) {
+    let tr = owner.get(c);
+    if (!tr) { const a = anchor(c); tr = { id: ++T.id, born: t, t, x0: a.x, y0: a.y, travel: 0, hits: 0, apart: 0, vx: 0, vy: 0 }; T.tracks.push(tr); }
+    feed(tr, c, t, cands.some(o => o !== c && overlap(o.box, c.box).inside > .15));
+  }
+  if (S?.t === t) for (const x of T.tracks) if (x !== S && x.t === t && Math.hypot(anchor(x).x - anchor(S).x, anchor(x).y - anchor(S).y) > anchor(S).u * .5) x.apart++;
+  if (S && S.t !== t) {
+    if (S.head) { // no body or face found: ride on plain motion at the same place for up to 3 s
+      const b = t - S.humanT < 3 && blobs.find(b => overlap(b, S.box).inside > .5 && area(b) > area(S.box) * .15 && area(b) < area(S.box) * 3
+        && !T.tracks.some(o => o !== S && o.t === t && overlap(o.box, b).inside > .4));
+      if (b) { const dx = (b.x + b.w / 2 - S.box.x - S.box.w / 2) * .3; S.box = { ...S.box, x: S.box.x + dx }; S.head = { ...S.head, x: S.head.x + dx }; S.kind = 'motion'; S.label = 'Motion'; S.t = t; }
+    } else if (stillThere(S)) S.t = t; // it stopped moving but has not left
+  }
+  T.tracks = T.tracks.filter(x => x === T.subject || t - x.t < 1.5);
+
+  if (!T.locked) {
+    const fresh = T.tracks.filter(x => x.t === t && (x.hits >= 3 || (T.first === t && x.head && !x.rough))), people = fresh.filter(x => x.head), s = T.subject;
+    if (!s || t - s.t > (people.length === 1 ? 1 : 2) || (!s.head && people.length)) {
+      const side = x => 1 - Math.abs(anchor(x).x / W - .5);
+      const pick = people.sort((a, b) => b.head.h * side(b) - a.head.h * side(a))[0]
+        // things that only wobble in place (a fan) are never picked by themselves; clicking them still works
+        ?? fresh.filter(x => x.moving && x.travel > anchor(x).u * .3).sort((a, b) => b.travel + anchor(b).u - a.travel - anchor(a).u)[0];
+      if (pick) T.subject = pick;
+      else if (s && t - s.t > 2) T.subject = null;
+    }
+  }
+}
+
+function lockAt(T, x, y) {
+  const hit = T.tracks.filter(o => x >= o.box.x && x <= o.box.x + o.box.w && y >= o.box.y && y <= o.box.y + o.box.h).sort((a, b) => b.t - a.t || area(a.box) - area(b.box))[0];
+  if (hit) { T.subject = hit; T.locked = true; }
+  return !!hit;
+}
+
+// One Euro filter: steady when still, quick when moving. Values are in frame widths.
+function euro(f, key, v, dt) {
+  const s = f[key] ??= { v, d: 0 }, al = c => 1 / (1 + 1 / (2 * Math.PI * c * dt));
+  if (dt <= 0) return s.v;
+  s.d = mix(s.d, (v - s.v) / dt, al(1));
+  return s.v = mix(s.v, v, al(1 + 10 * Math.abs(s.d)));
+}
+
+// Runs everything for one frame. src(ctx, sx,sy,sw,sh, dx,dy,dw,dh) draws from the source in source pixels.
+function track(E, src, t, opt) {
+  const began = performance.now(), T = E.tr, { W, H } = E;
+  analyse(E, src, t);
+  const { cands, blobs } = detect(E, src, t, opt.target, opt.sens);
+  updateTracks(T, cands, t, W, blobs, s => {
+    const p = E.patch; if (!p || p.id !== s.id) return false;
+    let d = 0, n = 0; eachPx(E, s.box, i => { d += Math.abs(E.gray[i] - p.g[i]); n++; });
+    return n > 0 && d / n < 10;
+  });
+  if (opt.seed) { opt.hit = lockAt(T, opt.seed.x, opt.seed.y); opt.seed = null; }
+  const s = T.subject;
+  if (s && !s.head && s.t === t && s.moving) E.patch = { id: s.id, g: E.gray };
+  const row = { t, gone: s ? t - s.t : Infinity, lost: !s || t - s.t > .3, locked: T.locked, label: '', box: null, head: null, others: [] };
+  if (s) {
+    if (E.subj !== s.id || t - (E.seen ?? t) > 1) { E.f = {}; E.subj = s.id; }
+    const b = s.box, f = E.f, dt = t - (E.t ?? t);
+    if (s.t === t) {
+      E.seen = t;
+      const a = anchor(s), x = euro(f, 'x', a.x / W, dt) * W, y = euro(f, 'y', a.y / W, dt) * W;
+      // The box follows the head (or center) quickly, but its shape changes slowly, so a hand or hip coming and going does not shake it.
+      const edge = (k, v) => f[k] = f[k] === undefined ? v : mix(f[k], v, 1 - Math.exp(-dt * 5));
+      const l = edge('l', a.x - b.x), u = edge('u', a.y - b.y), r = edge('r', b.x + b.w - a.x), d = edge('d', b.y + b.h - a.y);
+      E.last = { box: clip({ x: x - l, y: y - u, w: l + r, h: u + d }, W, E.H), head: s.head && { x, y, h: s.head.h } };
+    }
+    if (s.label === E.f.label) E.f.odd = null; // feet going in and out of view must not make the label flicker
+    else if (t - (E.f.odd ??= t) > .5 || !E.f.label) { E.f.label = s.label; E.f.odd = null; }
+    Object.assign(row, E.last, { label: E.f.label });
+  }
+  row.others = T.tracks.filter(o => o !== s && t - o.t < .3 && o.hits > 1).map(o => ({ id: o.id, box: o.box }));
+  E.t = t;
+  row.ms = performance.now() - began;
+  return row;
+}
+function eachPx(E, b, fn) {
+  const k = E.aw / E.W, x1 = Math.min(E.aw, Math.ceil((b.x + b.w) * k)), y1 = Math.min(E.ah, Math.ceil((b.y + b.h) * k));
+  for (let y = Math.max(0, Math.floor(b.y * k)); y < y1; y++) for (let x = Math.max(0, Math.floor(b.x * k)); x < x1; x++) fn(y * E.aw + x);
+}
+
+/* ---------- Virtual camera: turns boxes into a smooth crop ---------- */
+const MAX_ZOOM = 5;
+const SHAPES = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1 };
+function newCam(W, H, shape) {
+  const A = SHAPES[shape], maxH = Math.min(H, W / A);
+  return { W, H, A, maxH, cx: W / 2, cy: H / 2, z: 0, v: {}, goal: { cx: W / 2, cy: H / 2, z: 0 }, follow: false, t: null, ref: null, since: 0 };
+}
+function damp(o, k, goal, T, dt) { // critically damped spring: eases in and out, never overshoots
+  const w = 2 / T, x = w * dt, e = 1 / (1 + x + .48 * x * x + .235 * x * x * x), d = o[k] - goal, v = o.v[k] || 0, q = (v + w * d) * dt;
+  o.v[k] = (v - w * q) * e; o[k] = goal + (d + q) * e;
+}
+function stepCam(C, row, opt) {
+  const { W, H, A, maxH } = C, dt = clamp(row.t - (C.t ?? row.t), 0, .25), zMax = Math.log(MAX_ZOOM);
+  C.t = row.t;
+  let T = 1.6 * .125 ** opt.speed;
+  if (!row.lost && row.box) {
+    const { box: b, head: h } = row, at = anchor(row);
+    const nearEdge = (b.x < 2) + (b.y < 2) + (b.x + b.w > W - 2) + (b.y + b.h > H - 2), close = b.h > H * .6 || nearEdge > 1;
+    if (!C.ref || Math.hypot(at.x - C.ref.x, at.y - C.ref.y) > at.u * mix(.5, .15, opt.sens)) { C.ref = at; C.since = row.t; }
+    const still = row.t - C.since >= 10;
+    let sh = h ? h.h * { close: 3.6, medium: 6, wide: 10 }[opt.size] : Math.max(b.h, b.w / A) * { close: 1.6, medium: 2.4, wide: 4 }[opt.size];
+    if (still) sh *= .75;
+    // What must stay in the picture: the whole subject when it is close or the shot is wide, otherwise head and shoulders.
+    const need = !h || close || opt.size === 'wide' ? b : { x: h.x - h.h * 1.1, y: h.y - h.h * .8, w: h.h * 2.2, h: h.h * 2.3 };
+    sh = clamp(Math.max(sh, need.h * 1.12, need.w * 1.12 / A), maxH / MAX_ZOOM, maxH);
+    const sw = sh * A, side = { left: 1 / 6, center: 0, right: -1 / 6 }[opt.third];
+    let cx = at.x + sw * side, cy = h ? h.y + sh / 6 : at.y; // eyes sit on the upper third line, which leaves head room
+    if (need.w <= sw) cx = clamp(cx, need.x + need.w - sw / 2, need.x + sw / 2); else cx = need.x + need.w / 2;
+    if (need.h <= sh) cy = clamp(cy, need.y + need.h - sh / 2, need.y + sh / 2);
+    cx = clamp(cx, sw / 2, W - sw / 2); cy = clamp(cy, sh / 2, H - sh / 2);
+    const z = Math.log(maxH / sh), g = C.goal, dead = mix(.14, .02, opt.sens);
+    const gh = maxH / Math.exp(g.z), gw = gh * A, n = clip(need, W, H);
+    const cut = n.x < g.cx - gw / 2 - 1 || n.x + n.w > g.cx + gw / 2 + 1 || n.y < g.cy - gh / 2 - 1 || n.y + n.h > g.cy + gh / 2 + 1;
+    const off = Math.max(Math.abs(cx - g.cx) / gw, Math.abs(cy - g.cy) / gh);
+    if (off > dead || Math.abs(z - g.z) > .12 || cut) C.follow = true;
+    if (C.follow) {
+      C.goal = { cx, cy, z };
+      if (Math.abs(C.cx - cx) < sw * .01 && Math.abs(C.cy - cy) < sh * .01 && Math.abs(C.z - z) < .02) C.follow = false;
+    }
+    // Hurry, and do not zoom in further, while part of the subject is outside the current shot.
+    const ch = maxH / Math.exp(C.z), cw = ch * A, miss = Math.max(0, C.cx - cw / 2 - n.x, n.x + n.w - C.cx - cw / 2) / cw + Math.max(0, C.cy - ch / 2 - n.y, n.y + n.h - C.cy - ch / 2) / ch;
+    if (miss > .01) { T = Math.max(.15, T / (1 + 8 * miss)); C.goal.z = Math.min(C.goal.z, C.z); C.follow = true; }
+    C.held = false;
+  } else if (row.gone < 2) {
+    if (!C.held) { C.goal = { cx: C.cx, cy: C.cy, z: C.z }; C.held = true; }
+  } else { C.goal = { cx: W / 2, cy: H / 2, z: 0 }; C.held = false; C.ref = null; T = 3; }
+  if (dt > 0) { damp(C, 'cx', C.goal.cx, T, dt); damp(C, 'cy', C.goal.cy, T, dt); damp(C, 'z', C.goal.z, T * 1.3, dt); }
+  C.z = clamp(C.z, 0, zMax);
+  const h = maxH / Math.exp(C.z), w = h * A;
+  C.cx = clamp(C.cx, w / 2, W - w / 2); C.cy = clamp(C.cy, h / 2, H - h / 2);
+  const r = v => Math.round(v) || 0; // turns -0 into 0
+  return { x: C.cx - w / 2, y: C.cy - h / 2, w, h, pan: r((C.cx / W * 2 - 1) * 100), tilt: r((1 - C.cy / H * 2) * 100), zoom: r(C.z / zMax * 200 - 100) };
+}
+function addCommand(list, t, s) {
+  const l = list[list.length - 1];
+  if (!l || (t - l.t >= .25 && Math.max(Math.abs(s.pan - l.pan), Math.abs(s.tilt - l.tilt), Math.abs(s.zoom - l.zoom)) >= 2)) list.push({ t, pan: s.pan, tilt: s.tilt, zoom: s.zoom, at: new Date() });
+}
+
+/* ---------- App ---------- */
+const video = $('video'), rawCtx = $('raw').getContext('2d'), outCtx = $('framed').getContext('2d');
+const pick = name => document.querySelector(`input[name="${name}"]:checked`).value;
+const options = () => ({ target: pick('target'), size: pick('size'), third: pick('third'), shape: pick('shape'), speed: $('speed').value / 100, sens: $('sens').value / 100 });
+let mode = 'webcam', live = null, job = null, clipFile = null; // live: running webcam; job: tracking or export in progress; clipFile: opened file
+let shown = null; // last row on screen
+
+function say(text, { bad = false, retry = null } = {}) {
+  $('msg').hidden = !text; $('msgText').textContent = text; $('msg').dataset.bad = bad;
+  $('msgRetry').hidden = !retry; $('msgRetry').onclick = () => { say(''); retry(); };
+}
+$('msgClose').onclick = () => say('');
+function status(s) {
+  if ($('status').dataset.s === s) return;
+  $('status').dataset.s = s; $('statusText').textContent = { ok: 'Tracking', lost: 'Lost', '': 'Not started' }[s];
+}
+const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+function busy(text, v) { $('busy').hidden = text === null; if (text !== null) { $('busyText').textContent = text; $('busyBar').value = v; } }
+$('busyCancel').onclick = () => job?.stop();
+
+const fromVideo = W => (ctx, sx, sy, sw, sh, ...d) => { const k = video.videoWidth / W; ctx.drawImage(video, sx * k, sy * k, sw * k, sh * k, ...d); };
+const fromSample = s => (ctx, ...a) => s.draw(ctx, ...a);
+
+function outSize(W, H, shape) {
+  const s = Math.min(W, H) >= 1080 ? 1080 : 720;
+  return { '16:9': [s * 16 / 9, s], '9:16': [s, s * 16 / 9], '1:1': [s, s] }[shape];
+}
+function fit(canvas, w, h) { if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } }
+
+function drawBoxes(ctx, row, W, w, numbers) {
+  const k = w / W, u = Math.max(1, w / 1280);
+  ctx.textBaseline = 'middle'; ctx.font = `600 ${20 * u}px system-ui, sans-serif`;
+  const tag = (text, x, y, bg) => { const tw = ctx.measureText(text).width + 16 * u, ty = Math.max(0, y - 30 * u), tx = clamp(x, 0, w - tw); ctx.fillStyle = bg; ctx.fillRect(tx, ty, tw, 30 * u); ctx.fillStyle = '#08120c'; ctx.fillText(text, tx + 8 * u, ty + 15 * u); };
+  if (numbers) row.others.forEach((o, i) => {
+    ctx.strokeStyle = '#ffffffcc'; ctx.lineWidth = 2 * u; ctx.setLineDash([8 * u, 6 * u]);
+    ctx.strokeRect(o.box.x * k, o.box.y * k, o.box.w * k, o.box.h * k); ctx.setLineDash([]);
+    if (i < 9) tag(String(i + 1), o.box.x * k, o.box.y * k, '#ffffffcc');
+  });
+  if (row.box && row.gone < 2) {
+    const c = row.lost ? '#ff5a52' : '#2fd573', b = row.box;
+    ctx.strokeStyle = c; ctx.lineWidth = 4 * u; ctx.strokeRect(b.x * k, b.y * k, b.w * k, b.h * k);
+    tag(row.lost ? 'Lost' : `Following: ${row.label}${row.locked ? ' (locked)' : ''}`, b.x * k, b.y * k, c);
+  }
+}
+
+function render(src, row, shot, W, H) {
+  const w = Math.min(1280, W); fit($('raw'), w, Math.round(w * H / W));
+  src(rawCtx, 0, 0, W, H, 0, 0, w, $('raw').height);
+  if (row) drawBoxes(rawCtx, row, W, w, true);
+  const [ow, oh] = outSize(W, H, pick('shape')); fit($('framed'), ow, oh);
+  if (shot) src(outCtx, shot.x, shot.y, shot.w, shot.h, 0, 0, ow, oh);
+  shown = row;
+  if (!row) return;
+  status(row.lost ? 'lost' : 'ok');
+  const b = !row.lost && row.box;
+  $('bKind').textContent = b ? row.label : 'Nothing';
+  $('bPos').textContent = b ? `${Math.round(b.x + b.w / 2)}, ${Math.round(b.y + b.h / 2)}` : 'none';
+  $('bSize').textContent = b ? `${Math.round(b.w)} x ${Math.round(b.h)}` : 'none';
+  $('pan').textContent = shot.pan; $('tilt').textContent = shot.tilt; $('zoom').textContent = shot.zoom;
+  $('unlock').disabled = !row.locked;
+}
+function clearScreens() {
+  for (const c of [rawCtx, outCtx]) c.clearRect(0, 0, c.canvas.width, c.canvas.height);
+  shown = null; status(''); $('unlock').disabled = true; showLog([]);
+  $('bKind').textContent = 'Nothing'; $('bPos').textContent = $('bSize').textContent = 'none';
+  $('pan').textContent = $('tilt').textContent = 0; $('zoom').textContent = -100;
+}
+
+let logRows = [], logKey = '';
+const logText = () => logRows.map(c => `${mode === 'webcam' ? c.at.toLocaleTimeString() : fmt(c.t)}  pan ${String(c.pan).padStart(4)}  tilt ${String(c.tilt).padStart(4)}  zoom ${String(c.zoom).padStart(4)}`);
+function showLog(list) {
+  logRows = list.slice(-20);
+  const key = logRows.length ? `${list.length}:${logRows.at(-1).t}` : '';
+  if (key === logKey) return;
+  logKey = key; $('copyLog').disabled = !logRows.length;
+  $('log').replaceChildren(...logText().reverse().map(t => Object.assign(document.createElement('li'), { textContent: t })));
+}
+$('copyLog').onclick = async () => {
+  const text = logText().join('\n');
+  try { await navigator.clipboard.writeText(text); $('copyLog').textContent = 'Copied'; setTimeout(() => $('copyLog').textContent = 'Copy commands as text', 1500); }
+  catch { save(new Blob([text], { type: 'text/plain' }), 'camera-commands.txt'); say('The browser blocked copying, so the commands were saved as camera-commands.txt instead.'); }
+};
+function save(blob, name) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+async function ready(retry) {
+  if (mp) return true;
+  busy('Loading the detection models (about 17 MB)', 0); $('busyBar').removeAttribute('value'); $('busyCancel').hidden = true;
+  try { await loadModels(); return true; }
+  catch (e) { console.error(e); say('The detection models did not load. Check your internet connection, then try again.', { bad: true, retry }); return false; }
+  finally { busy(null); $('busyCancel').hidden = false; }
+}
+
+/* Webcam */
+const CAM_ERRORS = {
+  NotAllowedError: 'The browser blocked the camera. Click the camera icon in the address bar, choose Allow, then try again. Also check the camera privacy setting in Windows or macOS.',
+  NotFoundError: 'No camera was found. Plug one in, then try again.',
+  NotReadableError: 'Another app is using the camera. Close Zoom, Teams, OBS or similar, then try again.',
+};
+async function startCam(id) {
+  stopCam(); say('');
+  if (!navigator.mediaDevices) return say('This browser will not open a camera here. Open the file in Chrome or Edge.', { bad: true });
+  $('camStart').disabled = true;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, ...(id && { deviceId: { exact: id } }) } });
+    if (!await ready(() => startCam(id)) || mode !== 'webcam') { stream.getTracks().forEach(t => t.stop()); return; }
+    video.removeAttribute('src'); video.srcObject = stream; video.muted = true; video.playbackRate = 1;
+    await video.play();
+  } catch (e) {
+    stream?.getTracks().forEach(t => t.stop());
+    return say(CAM_ERRORS[e.name] ?? `The camera did not start (${e.name}). Unplug it, plug it back in and try again.`, { bad: true, retry: () => startCam() });
+  } finally { $('camStart').disabled = false; }
+  live = { stream, E: null, cam: null, cmds: [], times: [], lag: 0 };
+  stream.getVideoTracks()[0].onended = () => { stopCam(); say('The camera was disconnected. Plug it back in and start it again.', { bad: true }); };
+  $('camStart').textContent = 'Stop camera'; $('camStart').classList.remove('primary'); $('rec').disabled = false; hint();
+  const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'), now = stream.getVideoTracks()[0].getSettings().deviceId;
+  $('camPick').replaceChildren(...cams.map((d, i) => new Option(d.label || `Camera ${i + 1}`, d.deviceId, false, d.deviceId === now)));
+  $('camPick').hidden = cams.length < 2;
+}
+function stopCam() {
+  if (!live) return;
+  stopRec();
+  const s = live.stream; live = null;
+  s.getVideoTracks()[0].onended = null; s.getTracks().forEach(t => t.stop()); video.srcObject = null;
+  $('camStart').textContent = 'Start camera'; $('camStart').classList.add('primary'); $('rec').disabled = true; $('liveInfo').textContent = '';
+  clearScreens(); hint();
+}
+$('camStart').onclick = () => live ? stopCam() : startCam();
+$('camPick').onchange = e => startCam(e.target.value);
+
+function liveFrame(now, meta) {
+  const W = video.videoWidth, H = video.videoHeight, t = performance.now() / 1000, opt = options(), src = fromVideo(W);
+  if (!W) return;
+  if (live.E?.W !== W || live.E.H !== H) live.E = newEngine(W, H);
+  if (!live.cam || live.cam.W !== W || live.cam.H !== H || live.cam.A !== SHAPES[opt.shape]) live.cam = newCam(W, H, opt.shape);
+  const row = track(live.E, src, t, opt), shot = stepCam(live.cam, row, opt);
+  render(src, row, shot, W, H);
+  addCommand(live.cmds, t, shot); if (live.cmds.length > 20) live.cmds.shift(); showLog(live.cmds);
+  live.times.push(t); while (t - live.times[0] > 1) live.times.shift();
+  live.lag = mix(live.lag || row.ms, performance.now() - (meta.captureTime ?? now), .1);
+  $('liveInfo').textContent = `${W} x ${H}, ${live.times.length} frames per second, ${Math.round(live.lag)} ms behind${rec ? `, recording ${fmt((performance.now() - rec.began) / 1000)}` : ''}`;
+}
+
+let rec = null;
+function stopRec() { if (rec) rec.r.stop(); }
+$('rec').onclick = () => {
+  if (rec) return stopRec();
+  const type = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+  const stream = $('framed').captureStream(30), r = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 10e6 }), chunks = [];
+  const done = () => {
+    rec = null; $('rec').textContent = 'Record framed video'; $('rec').classList.remove('recording'); lockShape(false); stream.getTracks().forEach(t => t.stop());
+    if (chunks.length) save(new Blob(chunks, { type }), `framed-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${type.includes('mp4') ? 'mp4' : 'webm'}`);
+  };
+  r.ondataavailable = e => e.data.size && chunks.push(e.data);
+  r.onstop = done;
+  r.onerror = () => say('Recording stopped because of a browser error. Everything up to that point was saved.', { bad: true });
+  r.start(1000); rec = { r, began: performance.now() };
+  $('rec').textContent = 'Stop and save'; $('rec').classList.add('recording'); lockShape(true); // a new canvas size would break the recording
+};
+const lockShape = v => document.querySelectorAll('input[name=shape]').forEach(i => i.disabled = v);
+
+/* Upload */
+let MB = null;
+const openInput = file => new MB.Input({ source: new MB.BlobSource(file), formats: MB.ALL_FORMATS });
+function canPlay(url) {
+  return new Promise(res => {
+    const end = ok => { clearTimeout(timer); video.onloadeddata = video.onerror = null; res(ok && video.videoWidth > 0); };
+    const timer = setTimeout(() => end(false), 10000);
+    video.srcObject = null; video.onloadeddata = () => end(true); video.onerror = () => end(false);
+    video.preload = 'auto'; video.src = url; video.load();
+  });
+}
+async function openFile(file) {
+  if (!file) return;
+  if (job?.kind === 'export') return say('An export is running. Stop it first, then open another video.', { bad: true });
+  await job?.stop(); say(''); video.pause();
+  if (clipFile) URL.revokeObjectURL(clipFile.url);
+  clipFile = null; clearScreens(); drawStrip(); showStats(); controls(); hint();
+  $('fileName').textContent = file.name;
+  const again = () => openFile(file);
+  try { MB ??= await import(BUNNY); } catch { return say('The video library did not load. Check your internet connection, then try again.', { bad: true, retry: again }); }
+  let vt, W, H, start;
+  try {
+    const input = openInput(file); vt = await input.getPrimaryVideoTrack();
+    if (!vt) return say(`${file.name} has no video in it. Choose a different file.`, { bad: true });
+    if (!await vt.canDecode()) return say(`This browser cannot decode the ${(await vt.getCodec() ?? 'unknown').toUpperCase()} video in ${file.name}. Convert it to MP4 (H.264) with HandBrake or VLC, then open it again.`, { bad: true });
+    W = await vt.getDisplayWidth(); H = await vt.getDisplayHeight(); start = Math.max(0, await input.getFirstTimestamp());
+  } catch (e) { console.error(e); return say(`${file.name} could not be read. AVI, WMV and FLV files do not work in a browser: convert the file to MP4 with HandBrake or VLC, then open it again.`, { bad: true }); }
+  if (!await ready(again) || mode !== 'upload') return;
+  let url = URL.createObjectURL(file), shift = 0;
+  if (!await canPlay(url)) {
+    // shortcut: the playback copy is kept in memory, so a TS or MOV over about 2 GB may fail here; stream it to disk if that comes up
+    try {
+      busy('Preparing this format for playback', 0);
+      const output = new MB.Output({ format: new MB.Mp4OutputFormat(), target: new MB.BufferTarget() });
+      const conv = await MB.Conversion.init({ input: openInput(file), output, tracks: 'primary', showWarnings: false });
+      conv.onProgress = p => busy('Preparing this format for playback', p);
+      job = { kind: 'prepare', stop: () => conv.cancel() };
+      await conv.execute(); URL.revokeObjectURL(url);
+      url = URL.createObjectURL(new Blob([output.target.buffer], { type: 'video/mp4' })); shift = start;
+      if (!await canPlay(url)) throw new Error('preview not playable');
+    } catch (e) { console.error(e); return say(`${file.name} could not be prepared for playback. Convert it to MP4 (H.264) with HandBrake or VLC, then open it again.`, { bad: true }); }
+    finally { job = null; busy(null); }
+  }
+  video.muted = false; video.playbackRate = +pick('rate');
+  clipFile = { file, url, W, H, shift, duration: video.duration, rows: [], cmds: [], cam: null };
+  $('scrub').max = video.duration; $('scrub').value = 0; hint();
+  runTracking();
+}
+
+// Frees the main thread between frames. A message is not throttled in background tabs; setTimeout is.
+const chan = new MessageChannel(), waiting = []; chan.port1.onmessage = () => waiting.shift()?.();
+const breathe = () => new Promise(r => { waiting.push(r); chan.port2.postMessage(0); });
+
+// from > 0 keeps the earlier results and re-tracks the rest, optionally locking onto the clicked spot.
+async function runTracking(from = 0, seed = null) {
+  await job?.stop();
+  const c = clipFile; if (!c) return;
+  let stopped = false, end; const finished = new Promise(r => end = r);
+  job = { kind: 'track', stop: () => { stopped = true; return finished; } };
+  video.pause(); $('retrack').hidden = true; controls(); busy('Starting the tracker. The first time can take up to 15 seconds', 0);
+  await new Promise(r => setTimeout(r, 50)); // lets that message show before the first frame blocks the page
+  const old = c.rows, opt = { ...options(), seed: null }, E = newEngine(c.W, c.H), began = performance.now();
+  c.rows = old.filter(r => r.t < from - 1e-4); reframe();
+  let last = -1, drawn = 0, n = 0, wanted = seed;
+  try {
+    detCtx.filter = 'none'; detCtx.clearRect(0, 0, 9999, 9999); // two empty frames make the pose model forget the previous run, so the same video always gives the same result
+    for (let i = 0; i < 2; i++) mp.pose.detectForVideo(detCtx.canvas, mpTs += 1000);
+    mpTs += 1000;
+    const sink = new MB.VideoSampleSink(await openInput(c.file).getPrimaryVideoTrack());
+    for await (const s of sink.samples(Math.max(0, from - .7) + c.shift)) { // the run-up lets motion mode learn the background
+      const t = s.timestamp - c.shift;
+      if (stopped) { s.close(); break; }
+      if (t - last < 1 / 31 && last >= 0) { s.close(); continue; } // above 30 fps, positions in between are interpolated
+      last = t;
+      if (wanted && t >= from - 1e-4) { opt.seed = wanted; wanted = null; }
+      const src = fromSample(s), row = track(E, src, t, opt); n++;
+      if (opt.hit === false) { s.close(); break; }
+      if (t >= from - 1e-4) {
+        c.rows.push(row); row.shot = stepCam(c.cam, row, options()); addCommand(c.cmds, t, row.shot);
+        if (performance.now() - drawn > 60) {
+          drawn = performance.now(); render(src, row, row.shot, c.W, c.H); showLog(c.cmds); drawStrip(t); clock(t);
+          const rate = n / (drawn - began) * 1000, left = (c.duration - t) / Math.max(t - from, .01) * (drawn - began) / 1000;
+          busy(`Tracking ${Math.round(t / c.duration * 100)}%, ${Math.round(rate)} frames per second, about ${fmt(Math.max(0, left)).slice(0, -2)} left`, t / c.duration);
+        }
+      }
+      s.close();
+      await breathe();
+    }
+    if (opt.hit === false || (seed && !n)) { c.rows = old; say(pick('target') === 'object' ? 'Nothing was moving at that spot. Go to a moment when it moves, then click it.' : 'Nobody was found at that spot. Click inside one of the dashed boxes.', { bad: true }); }
+  } catch (e) { console.error(e); say('Tracking stopped because part of this video could not be decoded. The results up to that point are kept.', { bad: true, retry: () => runTracking() }); }
+  job = null; busy(null); reframe(); end();
+  if (clipFile === c && !stopped) { const to = from || 0; if (Math.abs(video.currentTime - to) < .001) paintClip(to); else video.currentTime = to; }
+  controls();
+}
+
+function reframe() { // re-runs only the virtual camera, so sliders act at once
+  const c = clipFile; if (!c) return;
+  const opt = options(); c.cam = newCam(c.W, c.H, opt.shape); c.cmds = [];
+  for (const r of c.rows) { r.shot = stepCam(c.cam, r, opt); addCommand(c.cmds, r.t, r.shot); }
+  drawStrip(); showStats();
+}
+const lerpBox = (a, b, k) => ({ ...a, x: mix(a.x, b.x, k), y: mix(a.y, b.y, k), w: mix(a.w, b.w, k), h: mix(a.h, b.h, k) });
+function rowAt(rows, t) {
+  if (!rows.length) return null;
+  let lo = 0, hi = rows.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (rows[m].t <= t + 1e-4) lo = m; else hi = m - 1; }
+  const a = rows[lo], b = rows[lo + 1];
+  if (!b || t <= a.t) return a;
+  const k = clamp((t - a.t) / (b.t - a.t), 0, 1);
+  return { ...a, shot: lerpBox(a.shot, b.shot, k), box: a.box && b.box ? lerpBox(a.box, b.box, k) : a.box };
+}
+function paintClip(t) {
+  const c = clipFile; if (!c || job?.kind === 'track') return;
+  const row = rowAt(c.rows, t) ?? null;
+  render(fromVideo(c.W), row, row?.shot, c.W, c.H);
+  showLog(c.cmds.filter(x => x.t <= t + 1e-4)); clock(t);
+}
+function clock(t) { if (!scrubbing) $('scrub').value = t; $('clock').textContent = `${fmt(t)} / ${fmt(clipFile.duration)}`; }
+
+function drawStrip() {
+  const cv = $('strip'), g = cv.getContext('2d'), c = clipFile;
+  g.fillStyle = '#3a4046'; g.fillRect(0, 0, cv.width, cv.height);
+  if (!c?.rows.length) return;
+  const k = cv.width / c.duration;
+  c.rows.forEach((r, i) => {
+    const w = ((c.rows[i + 1]?.t ?? r.t + .04) - r.t) * k;
+    g.fillStyle = '#3a4046'; g.fillRect(r.t * k, 0, w + .6, 20);
+    g.fillStyle = r.lost ? '#ff5a52' : '#2fd573'; g.fillRect(r.t * k, r.lost ? 10 : 0, w + .6, 20);
+  });
+}
+function stats(rows) {
+  let lostT = 0, total = 0, times = 0, jump = 0, ms = 0;
+  rows.forEach((r, i) => {
+    ms += r.ms; const p = rows[i - 1]; if (!p) return;
+    const dt = r.t - p.t; total += dt; if (r.lost) lostT += dt;
+    if (r.lost && !p.lost) times++;
+    if (!r.lost && !p.lost && r.box && p.box) jump = Math.max(jump, Math.hypot(r.box.x + r.box.w / 2 - p.box.x - p.box.w / 2, r.box.y + r.box.h / 2 - p.box.y - p.box.h / 2));
+  });
+  return { lost: total ? lostT / total * 100 : 0, times, jump, ms: ms / (rows.length || 1) };
+}
+function showStats() {
+  const rows = clipFile?.rows ?? [], s = stats(rows), none = !rows.length;
+  $('sLost').textContent = none ? 'none yet' : `${s.lost.toFixed(1)}%`; $('sTimes').textContent = none ? 'none yet' : s.times;
+  $('sJump').textContent = none ? 'none yet' : `${Math.round(s.jump)} px (${(s.jump / clipFile.W * 100).toFixed(1)}% of width)`; $('sDelay').textContent = none ? 'none yet' : `${s.ms.toFixed(0)} ms`;
+}
+function controls() {
+  const idle = !!clipFile && !job, has = idle && clipFile.rows.length > 0;
+  $('play').disabled = $('scrub').disabled = !idle;
+  for (const b of ['xFramed', 'xBoxed', 'xCsv', 'xJson']) $(b).disabled = !has;
+  $('retrack').disabled = job?.kind === 'export'; lockShape(job?.kind === 'export');
+}
+
+let scrubbing = false;
+$('scrub').oninput = e => { scrubbing = true; video.pause(); video.currentTime = +e.target.value; };
+$('scrub').onchange = () => scrubbing = false;
+$('strip').onclick = e => { if (clipFile && !job) video.currentTime = e.offsetX / $('strip').clientWidth * clipFile.duration; };
+$('play').onclick = () => video.paused ? video.play() : video.pause();
+video.onplay = video.onpause = () => $('play').textContent = video.paused ? 'Play' : 'Pause';
+document.querySelectorAll('input[name=rate]').forEach(i => i.onchange = () => video.playbackRate = +i.value);
+$('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
+$('retrack').onclick = () => runTracking();
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); if (e.dataTransfer.files[0]) { setMode('upload'); openFile(e.dataTransfer.files[0]); } });
+
+/* Exports */
+const stem = () => clipFile.file.name.replace(/\.[^.]+$/, '');
+async function exportVideo(framed) {
+  const c = clipFile, opt = options(), even = v => Math.round(v / 2) * 2;
+  const [w, h] = framed ? outSize(c.W, c.H, opt.shape) : [even(c.W), even(c.H)];
+  const name = `${stem()}-${framed ? `framed-${opt.shape.replace(':', 'x')}` : 'with-box'}.mp4`;
+  let handle = null, conv = null, cancelled = false; video.pause();
+  if (window.showSaveFilePicker) { // writes straight to disk, so long videos do not fill the memory
+    try { handle = await showSaveFilePicker({ suggestedName: name, types: [{ accept: { 'video/mp4': ['.mp4'] } }] }); }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  job = { kind: 'export', stop: async () => { cancelled = true; await conv?.cancel(); } }; controls(); busy('Starting the export', 0);
+  try {
+    const quality = new MB.Quality('high'), codec = await MB.getFirstEncodableVideoCodec(['avc', 'hevc', 'av1', 'vp9'], { width: w, height: h, quality });
+    if (!codec) throw new Error(`No encoder for ${w} x ${h}`);
+    const target = handle ? new MB.StreamTarget(await handle.createWritable(), { chunked: true }) : new MB.BufferTarget();
+    const cv = document.createElement('canvas'), ctx = cv.getContext('2d'); cv.width = w; cv.height = h;
+    const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: handle ? false : 'in-memory' }), target });
+    conv = await MB.Conversion.init({
+      input: openInput(c.file), output, tracks: 'primary', showWarnings: false,
+      video: {
+        codec, quality, forceTranscode: true, allowTransformationMetadata: false, processedWidth: w, processedHeight: h,
+        process: s => {
+          const row = rowAt(c.rows, s.timestamp - c.shift);
+          if (framed) { const v = row.shot; s.draw(ctx, v.x, v.y, v.w, v.h, 0, 0, w, h); } else { s.draw(ctx, 0, 0, w, h); drawBoxes(ctx, row, c.W, w, false); }
+          return cv;
+        },
+      },
+    });
+    if (!conv.isValid) throw new Error(conv.discardedTracks.map(d => d.reason).join(', '));
+    if (cancelled) return;
+    const began = performance.now(), mute = conv.discardedTracks.some(d => d.track.type === 'audio');
+    conv.onProgress = p => busy(`Exporting ${Math.round(p * 100)}%${p > .02 ? `, about ${fmt((1 - p) / p * (performance.now() - began) / 1000).slice(0, -2)} left` : ''}`, p);
+    await conv.execute();
+    if (cancelled) return;
+    if (!handle) save(new Blob([target.buffer], { type: 'video/mp4' }), name);
+    say(`Saved ${handle?.name ?? name}.${mute ? ' It has no sound, because this browser cannot convert the audio in the original.' : ''}`);
+  } catch (e) {
+    if (!cancelled) { console.error(e); say('The export failed. Check that the disk has free space, then try again.', { bad: true, retry: () => exportVideo(framed) }); cancelled = true; }
+  } finally {
+    if (cancelled) await handle?.remove?.().catch(() => {}); // do not leave a broken half file behind
+    job = null; busy(null); controls(); paintClip(video.currentTime);
+  }
+}
+$('xFramed').onclick = () => exportVideo(true);
+$('xBoxed').onclick = () => exportVideo(false);
+const round = (v, d = 1) => +v.toFixed(d);
+const records = rows => rows.map(r => {
+  const b = !r.lost && r.box; // x and y are the box center in source pixels; empty while lost
+  return { time: round(r.t, 3), x: b ? round(b.x + b.w / 2) : null, y: b ? round(b.y + b.h / 2) : null, width: b ? round(b.w) : null, height: b ? round(b.h) : null, pan: r.shot.pan, tilt: r.shot.tilt, zoom: r.shot.zoom };
+});
+const csv = rows => ['time,x,y,width,height,pan,tilt,zoom', ...records(rows).map(r => Object.values(r).map(v => v ?? '').join(','))].join('\r\n');
+$('xCsv').onclick = () => save(new Blob([csv(clipFile.rows)], { type: 'text/csv' }), `${stem()}-tracking.csv`);
+$('xJson').onclick = () => {
+  const c = clipFile;
+  save(new Blob([JSON.stringify({ video: c.file.name, width: c.W, height: c.H, duration: c.duration, shape: pick('shape'), note: 'x and y are the box center in pixels; null means the subject was lost. pan, tilt and zoom run from -100 to 100.', frames: records(c.rows) })], { type: 'application/json' }), `${stem()}-tracking.json`);
+};
+
+/* Shared controls */
+function choose(x, y) {
+  if (live?.E) { if (!lockAt(live.E.tr, x, y)) say('Nothing is being detected at that spot. Click inside a dashed box.', { bad: true }); else say(''); }
+  else if (mode === 'upload' && clipFile && shown && job?.kind !== 'export') { say(''); runTracking(job ? shown.t : rowAt(clipFile.rows, video.currentTime).t, { x, y }); }
+}
+$('raw').onclick = e => {
+  const cv = $('raw'), r = cv.getBoundingClientRect(), k = Math.min(r.width / cv.width, r.height / cv.height), W = live?.E?.W ?? clipFile?.W;
+  if (!W) return;
+  const x = (e.clientX - r.left - (r.width - cv.width * k) / 2) / k, y = (e.clientY - r.top - (r.height - cv.height * k) / 2) / k;
+  if (x >= 0 && y >= 0 && x <= cv.width && y <= cv.height) choose(x * W / cv.width, y * W / cv.width);
+};
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
+  const o = shown?.others[e.key - 1]; if (o) choose(o.box.x + o.box.w / 2, o.box.y + o.box.h / 2);
+});
+$('unlock').onclick = () => {
+  if (live?.E) live.E.tr.locked = false;
+  else if (clipFile && shown && job?.kind !== 'export') runTracking(shown.t);
+};
+document.querySelectorAll('input[name=size], input[name=third], input[name=shape], #speed, #sens, input[name=target]').forEach(i => i.oninput = () => {
+  if (live?.E && i.name === 'target') live.E.tr = newTracker();
+  if (mode !== 'upload' || !clipFile) return;
+  if (i.name === 'target' || (i.id === 'sens' && pick('target') === 'object')) $('retrack').hidden = false;
+  if (i.name !== 'target') { reframe(); paintClip(video.currentTime); }
+});
+function hint() {
+  const h = $('hint'); h.hidden = mode === 'webcam' ? !!live : !!clipFile;
+  h.textContent = mode === 'webcam' ? 'Start the camera to see yourself here. The picture stays on this computer.' : 'Drop a video here, or use Choose video.';
+}
+function setMode(m) {
+  if (m === mode) return;
+  if (job?.kind === 'export') return say('An export is running. Stop it first, then switch.', { bad: true });
+  job?.stop(); stopCam(); video.pause(); say(''); mode = m; document.body.dataset.mode = m;
+  $('mWebcam').setAttribute('aria-pressed', m === 'webcam'); $('mUpload').setAttribute('aria-pressed', m === 'upload');
+  document.querySelectorAll('[data-for]').forEach(e => e.hidden = e.dataset.for !== m);
+  clearScreens(); hint();
+  if (m === 'upload' && clipFile) { video.srcObject = null; video.src = clipFile.url; video.muted = false; video.playbackRate = +pick('rate'); controls(); }
+}
+$('mWebcam').onclick = () => setMode('webcam');
+$('mUpload').onclick = () => setMode('upload');
+addEventListener('beforeunload', e => { if (rec || job?.kind === 'export') e.preventDefault(); });
+
+(function loop() { // one frame callback serves the webcam, playback and scrubbing
+  video.requestVideoFrameCallback((now, meta) => {
+    try { if (live) liveFrame(now, meta); else if (mode === 'upload') paintClip(meta.mediaTime); } catch (e) { console.error(e); }
+    loop();
+  });
+})();
+hint();
+
+/* ---------- Self-check: open index.html#selftest ---------- */
+if (location.hash === '#selftest') {
+  const fails = [], ok = (name, v) => v || fails.push(name);
+  const W = 1920, H = 1080, opt = { size: 'medium', third: 'left', speed: .5, sens: .5 };
+  const person = (x, hist, hh = 60) => ({ kind: 'body', label: 'Full body', head: { x, y: 300, h: hh }, box: { x: x - 60, y: 270, w: 120, h: 430 }, hist });
+  const red = new Float32Array(20), blue = new Float32Array(20); red[1] = blue[11] = 1;
+  const row = (t, x, o = {}) => ({ t, gone: 0, lost: false, ...person(x), ...o });
+  const run = (C, from, to, f) => { let s; for (let t = from; t < to; t += 1 / 30) s = stepCam(C, f(t), opt); return s; };
+
+  let C = newCam(W, H, '16:9'), a = run(C, 0, 5, t => row(t, 900)), b = run(C, 5, 8, t => row(t, 900 + 6 * Math.sin(t * 9)));
+  ok('dead zone ignores small moves', Math.abs(a.x - b.x) < 2);
+  ok('subject on the left third', Math.abs((900 - a.x) / a.w - 1 / 3) < .03);
+  ok('eyes on the upper third', Math.abs((300 - a.y) / a.h - 1 / 3) < .03);
+  b = run(C, 8, 14, t => row(t, 900)); ok('zooms in after 10 s still', b.h < a.h * .8);
+  b = run(C, 14, 17, t => row(t, 900 + (t - 14) * 150)); ok('zooms out when moving', b.h > a.h * .95);
+  a = stepCam(C, row(17, 1350), opt); b = run(C, 17.03, 18.9, t => ({ ...row(t, 1350), lost: true, gone: t - 17 }));
+  ok('holds for 2 s when lost', Math.abs(a.h - b.h) < a.h * .06);
+  b = run(C, 19.1, 35, t => ({ ...row(t, 1350), lost: true, gone: t - 17 })); ok('returns to wide', b.h > H * .98 && b.zoom === -100);
+  C = newCam(W, H, '16:9'); b = run(C, 0, 5, t => row(t, 960, { head: { x: 960, y: 350, h: 400 }, box: { x: 400, y: 100, w: 1100, h: 980 } }));
+  ok('close subject is not cut', b.x <= 400 && b.x + b.w >= 1500 && b.y <= 100 && b.y + b.h >= 1079);
+  for (const s of Object.keys(SHAPES)) { C = newCam(W, H, s); b = run(C, 0, 9, t => row(t, 1900)); ok(`crop stays inside (${s})`, b.x >= -.01 && b.y >= -.01 && b.x + b.w <= W + .01 && b.y + b.h <= H + .01 && Math.abs(b.w / b.h - SHAPES[s]) < .001); }
+
+  const T = newTracker(); let t = 0; // two people cross; the target is hidden behind the other for 0.5 s
+  for (; t < 4; t += 1 / 30) {
+    const xa = 400 + t * 250, xb = 1400 - t * 250, hid = Math.abs(xa - xb) < 125;
+    updateTracks(T, hid ? [person(xb, blue)] : [person(xa, red), person(xb, blue)], t, W);
+    if (!T.locked && t > .2) ok('click locks on', lockAt(T, xa, 400));
+  }
+  ok('lock survives a crossing', T.subject.hist[1] > .9 && T.subject.head.x > 1300);
+  for (; t < 8; t += 1 / 30) updateTracks(T, [person(400, blue)], t, W);
+  ok('lock never jumps to someone else', T.subject.hist[1] > .9 && t - T.subject.t > 3);
+  updateTracks(T, [person(400, blue), person(1500, red)], t, W); ok('lock finds the target again', T.subject.t === t && T.subject.head.x === 1500);
+
+  const D = newTracker(); let kept = true; // one person, reported twice for a single frame, then walking away
+  for (let i = 0; i < 60; i++) { const c = person(900 - i * 6, red, 55); updateTracks(D, i === 20 ? [person(900 - i * 6, red, 62), c] : [c], i / 30, W); kept &&= D.subject?.t === i / 30; }
+  ok('a one-frame double does not steal the subject', kept && D.subject.head.x < 560);
+
+  const rows = [0, 1, 2].map(i => ({ ...row(i, 100 * i + 100, { lost: i === 1, ms: 10 }), shot: { x: i * 10, y: 0, w: 10, h: 10, pan: 0, tilt: 0, zoom: 0 } }));
+  ok('positions are interpolated', rowAt(rows, .5).shot.x === 5 && rowAt(rows, 9).t === 2);
+  ok('stats', stats(rows).lost === 50 && stats(rows).times === 1 && csv(rows).split('\r\n')[2] === '1,,,,,0,0,0');
+  console.log('SELFTEST', fails.length ? `FAILED: ${fails.join('; ')}` : 'passed');
+  say(fails.length ? `Self-check failed: ${fails.join('; ')}` : 'Self-check passed.', { bad: fails.length > 0 });
+}
+</script>
+</body>
+</html>

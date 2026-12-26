@@ -1,0 +1,18 @@
+name: Self-check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run index.html#selftest in headless Chrome
+        run: |
+          google-chrome --headless=new --disable-gpu --no-sandbox --virtual-time-budget=5000 \
+            --dump-dom "file://$PWD/index.html#selftest" > dom.html
+          grep -o 'id="msgText">[^<]*' dom.html
+          grep -q 'Self-check passed' dom.html

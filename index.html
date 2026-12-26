@@ -5,8 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Motion Tracker</title>
 <style>
-/* Design: dark only, because a neutral dark surround is how video is judged. Green and red are reserved
-   for tracking status, so the accent is a pale blue. System font with tabular figures. Compact density. */
 :root {
   color-scheme: dark;
   --bg: oklch(0.17 0.008 240); --panel: oklch(0.215 0.01 240); --raised: oklch(0.28 0.012 240);
@@ -215,7 +213,6 @@ function clip(b, W, H) {
   return { x, y, w: clamp(b.x + b.w, 0, W) - x, h: clamp(b.y + b.h, 0, H) - y };
 }
 
-/* ---------- Detection: one frame in, list of candidates out ---------- */
 let mp = null, mpTs = 0;
 async function loadModels() {
   if (mp) return;
@@ -242,7 +239,6 @@ function newEngine(W, H) {
   return { W, H, aw, ah, px: null, gray: null, bg: null, past: [], gain: 1, t: null, frame: 0, tr: newTracker() };
 }
 
-// Small grayscale copy of the frame, used for brightness, clothing color and motion.
 function analyse(E, src, t) {
   const c = anCtx.canvas;
   if (c.width !== E.aw || c.height !== E.ah) { c.width = E.aw; c.height = E.ah; }
@@ -256,8 +252,6 @@ function analyse(E, src, t) {
   E.gray = g;
 }
 
-// Blobs that differ from the slowly learned background AND changed in the last ~0.1 s.
-// The second test rejects "ghosts" left where something used to stand.
 function motionBlobs(E, t, sens) {
   const { aw, ah, gray: g } = E, n = aw * ah;
   if (!E.bg) E.bg = g.slice();
@@ -273,7 +267,7 @@ function motionBlobs(E, t, sens) {
     if (Math.abs(g[i] - prev[i] - shiftP) > thr * .7) recent[i] = 1;
     E.bg[i] += (g[i] - E.bg[i]) * .05;
   }
-  if (on > n * .6) { E.bg = g.slice(); return []; } // the camera moved or the lights changed
+  if (on > n * .6) { E.bg = g.slice(); return []; }
   const R = 2, fat = new Uint8Array(n);
   for (let y = 0; y < ah; y++) for (let x = 0; x < aw; x++) if (mask[y * aw + x])
     for (let yy = Math.max(0, y - R); yy <= Math.min(ah - 1, y + R); yy++) fat.fill(1, yy * aw + Math.max(0, x - R), yy * aw + Math.min(aw - 1, x + R) + 1);
@@ -347,7 +341,7 @@ function detect(E, src, t, mode, sens) {
     const things = findThings(), tvs = things.filter(o => o.label === 'tv');
     out = things.filter(o => !SCENERY.has(o.label)).map(o => ({ kind: 'object', label: o.label[0].toUpperCase() + o.label.slice(1), box: o.box, moving: blobs.some(b => overlap(b, o.box).inside > .5) }));
     for (const b of blobs) {
-      if (tvs.some(o => overlap(b, o.box).inside > .7 && area(b) <= area(o.box) * 1.2)) continue; // a picture moving on a screen
+      if (tvs.some(o => overlap(b, o.box).inside > .7 && area(b) <= area(o.box) * 1.2)) continue;
       if (!out.some(o => overlap(b, o.box).inside > .4)) out.push({ kind: 'motion', label: 'Moving object', box: b, moving: true });
     }
     for (const o of out) o.hist = histogram(E, { x: o.box.x + o.box.w * .2, y: o.box.y + o.box.h * .2, w: o.box.w * .6, h: o.box.h * .6 });
@@ -359,10 +353,9 @@ function detect(E, src, t, mode, sens) {
     if (p && !out.some(o => overlap(o.box, p.box).iou > .6 || Math.hypot(o.head.x - p.head.x, o.head.y - p.head.y) < o.head.h * .5)) out.push(p); // the model sometimes reports one person twice
   }
   const s = E.tr.subject;
-  // The object detector is the slowest model, so it skips frames while one person is in view and the pose model has them.
   // With several people the pose model often reports only one of them, and not always the same one.
   const enough = out.length && (!s?.head || out.some(p => Math.hypot(p.head.x - s.head.x, p.head.y - s.head.y) < s.head.h)) && E.tr.tracks.filter(x => x.head && x.hits > 2).length < 2, near = () => s?.head && out.some(p => Math.hypot(p.head.x - s.head.x, p.head.y - s.head.y) < s.head.h * 1.5);
-  const addPeople = list => { for (const o of list) { // people the pose model missed, usually far away or seen from behind
+  const addPeople = list => { for (const o of list) {
     if (o.label !== 'person' || out.some(p => { const v = overlap(p.box, o.box); return v.iou > .35 || v.inside > .7; })) continue;
     const tall = o.box.h / o.box.w > 1.9, hh = tall ? o.box.h / 7.2 : Math.min(o.box.h / 3, o.box.w * .45);
     out.push({ kind: tall ? 'body' : 'upper', rough: true, head: { x: o.box.x + o.box.w / 2, y: o.box.y + hh * .5, h: hh }, box: o.box, upper: { ...o.box, h: tall ? o.box.h * .55 : o.box.h } });
@@ -376,7 +369,7 @@ function detect(E, src, t, mode, sens) {
     out.push({ kind: 'upper', rough: true, head: { ...s.head, x: mix(s.head.x, torso.box.x + torso.box.w / 2, .2) }, box: torso.box, upper: torso.box });
   }
   addPeople(things);
-  if (s?.head && t - s.t < 3 && !near()) { // target missing: look again, zoomed in on where it was
+  if (s?.head && t - s.t < 3 && !near()) {
     const size = Math.min(W, H, Math.max(s.box.w, s.box.h, s.head.h * 3) * 1.6), n = nearCtx.canvas, mid = (a, l, max) => clamp(a + l / 2 - size / 2, 0, max - size);
     const x = mid(s.box.x, s.box.w, W), y = mid(s.box.y, s.box.h, H);
     if (n.width !== 448) n.width = n.height = 448;
@@ -401,7 +394,6 @@ function detect(E, src, t, mode, sens) {
   return { cands: out, blobs: mode === 'auto' ? blobs : [] };
 }
 
-/* ---------- Target choice: keeps identities apart when people cross ---------- */
 function newTracker() { return { tracks: [], subject: null, locked: false, id: 0 }; }
 const anchor = c => c.head ? { x: c.head.x, y: c.head.y, u: c.head.h * 2 } : { x: c.box.x + c.box.w / 2, y: c.box.y + c.box.h / 2, u: Math.hypot(c.box.w, c.box.h) / 2 };
 
@@ -449,11 +441,11 @@ function updateTracks(T, cands, t, W, blobs = [], stillThere = () => false) {
   }
   if (S?.t === t) for (const x of T.tracks) if (x !== S && x.t === t && Math.hypot(anchor(x).x - anchor(S).x, anchor(x).y - anchor(S).y) > anchor(S).u * .5) x.apart++;
   if (S && S.t !== t) {
-    if (S.head) { // no body or face found: ride on plain motion at the same place for up to 3 s
+    if (S.head) {
       const b = t - S.humanT < 3 && blobs.find(b => overlap(b, S.box).inside > .5 && area(b) > area(S.box) * .15 && area(b) < area(S.box) * 3
         && !T.tracks.some(o => o !== S && o.t === t && overlap(o.box, b).inside > .4));
       if (b) { const dx = (b.x + b.w / 2 - S.box.x - S.box.w / 2) * .3; S.box = { ...S.box, x: S.box.x + dx }; S.head = { ...S.head, x: S.head.x + dx }; S.kind = 'motion'; S.label = 'Motion'; S.t = t; }
-    } else if (stillThere(S)) S.t = t; // it stopped moving but has not left
+    } else if (stillThere(S)) S.t = t;
   }
   T.tracks = T.tracks.filter(x => x === T.subject || t - x.t < 1.5);
 
@@ -476,7 +468,6 @@ function lockAt(T, x, y) {
   return !!hit;
 }
 
-// One Euro filter: steady when still, quick when moving. Values are in frame widths.
 function euro(f, key, v, dt) {
   const s = f[key] ??= { v, d: 0 }, al = c => 1 / (1 + 1 / (2 * Math.PI * c * dt));
   if (dt <= 0) return s.v;
@@ -504,12 +495,11 @@ function track(E, src, t, opt) {
     if (s.t === t) {
       E.seen = t;
       const a = anchor(s), x = euro(f, 'x', a.x / W, dt) * W, y = euro(f, 'y', a.y / W, dt) * W;
-      // The box follows the head (or center) quickly, but its shape changes slowly, so a hand or hip coming and going does not shake it.
       const edge = (k, v) => f[k] = f[k] === undefined ? v : mix(f[k], v, 1 - Math.exp(-dt * 5));
       const l = edge('l', a.x - b.x), u = edge('u', a.y - b.y), r = edge('r', b.x + b.w - a.x), d = edge('d', b.y + b.h - a.y);
       E.last = { box: clip({ x: x - l, y: y - u, w: l + r, h: u + d }, W, E.H), head: s.head && { x, y, h: s.head.h } };
     }
-    if (s.label === E.f.label) E.f.odd = null; // feet going in and out of view must not make the label flicker
+    if (s.label === E.f.label) E.f.odd = null;
     else if (t - (E.f.odd ??= t) > .5 || !E.f.label) { E.f.label = s.label; E.f.odd = null; }
     Object.assign(row, E.last, { label: E.f.label });
   }
@@ -523,14 +513,13 @@ function eachPx(E, b, fn) {
   for (let y = Math.max(0, Math.floor(b.y * k)); y < y1; y++) for (let x = Math.max(0, Math.floor(b.x * k)); x < x1; x++) fn(y * E.aw + x);
 }
 
-/* ---------- Virtual camera: turns boxes into a smooth crop ---------- */
 const MAX_ZOOM = 5;
 const SHAPES = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1 };
 function newCam(W, H, shape) {
   const A = SHAPES[shape], maxH = Math.min(H, W / A);
   return { W, H, A, maxH, cx: W / 2, cy: H / 2, z: 0, v: {}, goal: { cx: W / 2, cy: H / 2, z: 0 }, follow: false, t: null, ref: null, since: 0 };
 }
-function damp(o, k, goal, T, dt) { // critically damped spring: eases in and out, never overshoots
+function damp(o, k, goal, T, dt) {
   const w = 2 / T, x = w * dt, e = 1 / (1 + x + .48 * x * x + .235 * x * x * x), d = o[k] - goal, v = o.v[k] || 0, q = (v + w * d) * dt;
   o.v[k] = (v - w * q) * e; o[k] = goal + (d + q) * e;
 }
@@ -545,11 +534,10 @@ function stepCam(C, row, opt) {
     const still = row.t - C.since >= 10;
     let sh = h ? h.h * { close: 3.6, medium: 6, wide: 10 }[opt.size] : Math.max(b.h, b.w / A) * { close: 1.6, medium: 2.4, wide: 4 }[opt.size];
     if (still) sh *= .75;
-    // What must stay in the picture: the whole subject when it is close or the shot is wide, otherwise head and shoulders.
     const need = !h || close || opt.size === 'wide' ? b : { x: h.x - h.h * 1.1, y: h.y - h.h * .8, w: h.h * 2.2, h: h.h * 2.3 };
     sh = clamp(Math.max(sh, need.h * 1.12, need.w * 1.12 / A), maxH / MAX_ZOOM, maxH);
     const sw = sh * A, side = { left: 1 / 6, center: 0, right: -1 / 6 }[opt.third];
-    let cx = at.x + sw * side, cy = h ? h.y + sh / 6 : at.y; // eyes sit on the upper third line, which leaves head room
+    let cx = at.x + sw * side, cy = h ? h.y + sh / 6 : at.y;
     if (need.w <= sw) cx = clamp(cx, need.x + need.w - sw / 2, need.x + sw / 2); else cx = need.x + need.w / 2;
     if (need.h <= sh) cy = clamp(cy, need.y + need.h - sh / 2, need.y + sh / 2);
     cx = clamp(cx, sw / 2, W - sw / 2); cy = clamp(cy, sh / 2, H - sh / 2);
@@ -562,7 +550,6 @@ function stepCam(C, row, opt) {
       C.goal = { cx, cy, z };
       if (Math.abs(C.cx - cx) < sw * .01 && Math.abs(C.cy - cy) < sh * .01 && Math.abs(C.z - z) < .02) C.follow = false;
     }
-    // Hurry, and do not zoom in further, while part of the subject is outside the current shot.
     const ch = maxH / Math.exp(C.z), cw = ch * A, miss = Math.max(0, C.cx - cw / 2 - n.x, n.x + n.w - C.cx - cw / 2) / cw + Math.max(0, C.cy - ch / 2 - n.y, n.y + n.h - C.cy - ch / 2) / ch;
     if (miss > .01) { T = Math.max(.15, T / (1 + 8 * miss)); C.goal.z = Math.min(C.goal.z, C.z); C.follow = true; }
     C.held = false;
@@ -573,7 +560,7 @@ function stepCam(C, row, opt) {
   C.z = clamp(C.z, 0, zMax);
   const h = maxH / Math.exp(C.z), w = h * A;
   C.cx = clamp(C.cx, w / 2, W - w / 2); C.cy = clamp(C.cy, h / 2, H - h / 2);
-  const r = v => Math.round(v) || 0; // turns -0 into 0
+  const r = v => Math.round(v) || 0;
   return { x: C.cx - w / 2, y: C.cy - h / 2, w, h, pan: r((C.cx / W * 2 - 1) * 100), tilt: r((1 - C.cy / H * 2) * 100), zoom: r(C.z / zMax * 200 - 100) };
 }
 function addCommand(list, t, s) {
@@ -581,12 +568,11 @@ function addCommand(list, t, s) {
   if (!l || (t - l.t >= .25 && Math.max(Math.abs(s.pan - l.pan), Math.abs(s.tilt - l.tilt), Math.abs(s.zoom - l.zoom)) >= 2)) list.push({ t, pan: s.pan, tilt: s.tilt, zoom: s.zoom, at: new Date() });
 }
 
-/* ---------- App ---------- */
 const video = $('video'), rawCtx = $('raw').getContext('2d'), outCtx = $('framed').getContext('2d');
 const pick = name => document.querySelector(`input[name="${name}"]:checked`).value;
 const options = () => ({ target: pick('target'), size: pick('size'), third: pick('third'), shape: pick('shape'), speed: $('speed').value / 100, sens: $('sens').value / 100 });
-let mode = 'webcam', live = null, job = null, clipFile = null; // live: running webcam; job: tracking or export in progress; clipFile: opened file
-let shown = null; // last row on screen
+let mode = 'webcam', live = null, job = null, clipFile = null;
+let shown = null;
 
 function say(text, { bad = false, retry = null } = {}) {
   $('msg').hidden = !text; $('msgText').textContent = text; $('msg').dataset.bad = bad;
@@ -675,7 +661,6 @@ async function ready(retry) {
   finally { busy(null); $('busyCancel').hidden = false; }
 }
 
-/* Webcam */
 const CAM_ERRORS = {
   NotAllowedError: 'The browser blocked the camera. Click the camera icon in the address bar, choose Allow, then try again. Also check the camera privacy setting in Windows or macOS.',
   NotFoundError: 'No camera was found. Plug one in, then try again.',
@@ -744,7 +729,6 @@ $('rec').onclick = () => {
 };
 const lockShape = v => document.querySelectorAll('input[name=shape]').forEach(i => i.disabled = v);
 
-/* Upload */
 let MB = null;
 const openInput = file => new MB.Input({ source: new MB.BlobSource(file), formats: MB.ALL_FORMATS });
 function canPlay(url) {
@@ -797,7 +781,6 @@ async function openFile(file) {
 const chan = new MessageChannel(), waiting = []; chan.port1.onmessage = () => waiting.shift()?.();
 const breathe = () => new Promise(r => { waiting.push(r); chan.port2.postMessage(0); });
 
-// from > 0 keeps the earlier results and re-tracks the rest, optionally locking onto the clicked spot.
 async function runTracking(from = 0, seed = null) {
   await job?.stop();
   const c = clipFile; if (!c) return;
@@ -816,7 +799,7 @@ async function runTracking(from = 0, seed = null) {
     for await (const s of sink.samples(Math.max(0, from - .7) + c.shift)) { // the run-up lets motion mode learn the background
       const t = s.timestamp - c.shift;
       if (stopped) { s.close(); break; }
-      if (t - last < 1 / 31 && last >= 0) { s.close(); continue; } // above 30 fps, positions in between are interpolated
+      if (t - last < 1 / 31 && last >= 0) { s.close(); continue; }
       last = t;
       if (wanted && t >= from - 1e-4) { opt.seed = wanted; wanted = null; }
       const src = fromSample(s), row = track(E, src, t, opt); n++;
@@ -839,7 +822,7 @@ async function runTracking(from = 0, seed = null) {
   controls();
 }
 
-function reframe() { // re-runs only the virtual camera, so sliders act at once
+function reframe() {
   const c = clipFile; if (!c) return;
   const opt = options(); c.cam = newCam(c.W, c.H, opt.shape); c.cmds = [];
   for (const r of c.rows) { r.shot = stepCam(c.cam, r, opt); addCommand(c.cmds, r.t, r.shot); }
@@ -909,14 +892,13 @@ addEventListener('dragover', e => { e.preventDefault(); document.body.classList.
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
 addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); if (e.dataTransfer.files[0]) { setMode('upload'); openFile(e.dataTransfer.files[0]); } });
 
-/* Exports */
 const stem = () => clipFile.file.name.replace(/\.[^.]+$/, '');
 async function exportVideo(framed) {
   const c = clipFile, opt = options(), even = v => Math.round(v / 2) * 2;
   const [w, h] = framed ? outSize(c.W, c.H, opt.shape) : [even(c.W), even(c.H)];
   const name = `${stem()}-${framed ? `framed-${opt.shape.replace(':', 'x')}` : 'with-box'}.mp4`;
   let handle = null, conv = null, cancelled = false; video.pause();
-  if (window.showSaveFilePicker) { // writes straight to disk, so long videos do not fill the memory
+  if (window.showSaveFilePicker) {
     try { handle = await showSaveFilePicker({ suggestedName: name, types: [{ accept: { 'video/mp4': ['.mp4'] } }] }); }
     catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -949,7 +931,7 @@ async function exportVideo(framed) {
   } catch (e) {
     if (!cancelled) { console.error(e); say('The export failed. Check that the disk has free space, then try again.', { bad: true, retry: () => exportVideo(framed) }); cancelled = true; }
   } finally {
-    if (cancelled) await handle?.remove?.().catch(() => {}); // do not leave a broken half file behind
+    if (cancelled) await handle?.remove?.().catch(() => {});
     job = null; busy(null); controls(); paintClip(video.currentTime);
   }
 }
@@ -957,7 +939,7 @@ $('xFramed').onclick = () => exportVideo(true);
 $('xBoxed').onclick = () => exportVideo(false);
 const round = (v, d = 1) => +v.toFixed(d);
 const records = rows => rows.map(r => {
-  const b = !r.lost && r.box; // x and y are the box center in source pixels; empty while lost
+  const b = !r.lost && r.box;
   return { time: round(r.t, 3), x: b ? round(b.x + b.w / 2) : null, y: b ? round(b.y + b.h / 2) : null, width: b ? round(b.w) : null, height: b ? round(b.h) : null, pan: r.shot.pan, tilt: r.shot.tilt, zoom: r.shot.zoom };
 });
 const csv = rows => ['time,x,y,width,height,pan,tilt,zoom', ...records(rows).map(r => Object.values(r).map(v => v ?? '').join(','))].join('\r\n');
@@ -967,7 +949,6 @@ $('xJson').onclick = () => {
   save(new Blob([JSON.stringify({ video: c.file.name, width: c.W, height: c.H, duration: c.duration, shape: pick('shape'), note: 'x and y are the box center in pixels; null means the subject was lost. pan, tilt and zoom run from -100 to 100.', frames: records(c.rows) })], { type: 'application/json' }), `${stem()}-tracking.json`);
 };
 
-/* Shared controls */
 function choose(x, y) {
   if (live?.E) { if (!lockAt(live.E.tr, x, y)) say('Nothing is being detected at that spot. Click inside a dashed box.', { bad: true }); else say(''); }
   else if (mode === 'upload' && clipFile && shown && job?.kind !== 'export') { say(''); runTracking(job ? shown.t : rowAt(clipFile.rows, video.currentTime).t, { x, y }); }
@@ -1009,7 +990,7 @@ $('mWebcam').onclick = () => setMode('webcam');
 $('mUpload').onclick = () => setMode('upload');
 addEventListener('beforeunload', e => { if (rec || job?.kind === 'export') e.preventDefault(); });
 
-(function loop() { // one frame callback serves the webcam, playback and scrubbing
+(function loop() {
   video.requestVideoFrameCallback((now, meta) => {
     try { if (live) liveFrame(now, meta); else if (mode === 'upload') paintClip(meta.mediaTime); } catch (e) { console.error(e); }
     loop();
@@ -1017,7 +998,6 @@ addEventListener('beforeunload', e => { if (rec || job?.kind === 'export') e.pre
 })();
 hint();
 
-/* ---------- Self-check: open index.html#selftest ---------- */
 if (location.hash === '#selftest') {
   const fails = [], ok = (name, v) => v || fails.push(name);
   const W = 1920, H = 1080, opt = { size: 'medium', third: 'left', speed: .5, sens: .5 };
@@ -1039,7 +1019,7 @@ if (location.hash === '#selftest') {
   ok('close subject is not cut', b.x <= 400 && b.x + b.w >= 1500 && b.y <= 100 && b.y + b.h >= 1079);
   for (const s of Object.keys(SHAPES)) { C = newCam(W, H, s); b = run(C, 0, 9, t => row(t, 1900)); ok(`crop stays inside (${s})`, b.x >= -.01 && b.y >= -.01 && b.x + b.w <= W + .01 && b.y + b.h <= H + .01 && Math.abs(b.w / b.h - SHAPES[s]) < .001); }
 
-  const T = newTracker(); let t = 0; // two people cross; the target is hidden behind the other for 0.5 s
+  const T = newTracker(); let t = 0;
   for (; t < 4; t += 1 / 30) {
     const xa = 400 + t * 250, xb = 1400 - t * 250, hid = Math.abs(xa - xb) < 125;
     updateTracks(T, hid ? [person(xb, blue)] : [person(xa, red), person(xb, blue)], t, W);
@@ -1050,7 +1030,7 @@ if (location.hash === '#selftest') {
   ok('lock never jumps to someone else', T.subject.hist[1] > .9 && t - T.subject.t > 3);
   updateTracks(T, [person(400, blue), person(1500, red)], t, W); ok('lock finds the target again', T.subject.t === t && T.subject.head.x === 1500);
 
-  const D = newTracker(); let kept = true; // one person, reported twice for a single frame, then walking away
+  const D = newTracker(); let kept = true;
   for (let i = 0; i < 60; i++) { const c = person(900 - i * 6, red, 55); updateTracks(D, i === 20 ? [person(900 - i * 6, red, 62), c] : [c], i / 30, W); kept &&= D.subject?.t === i / 30; }
   ok('a one-frame double does not steal the subject', kept && D.subject.head.x < 560);
 
